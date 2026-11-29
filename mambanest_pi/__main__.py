@@ -104,7 +104,11 @@ def main(argv=None) -> int:
     if argv[0] == "pi" and "--" in argv:                                 # ./mambanest [our settings] -- [pi's own arguments]
         cut = argv.index("--")
         argv, pi_extra = argv[:cut], argv[cut + 1:]
-    a = parser().parse_args(argv)
+    a, unknown = parser().parse_known_args(argv)
+    if unknown:
+        hint = f" pi's own arguments go after --, for example: ./mambanest -- {' '.join(unknown)}" if a.cmd == "pi" else ""
+        print(f"mambanest: unknown argument {unknown[0]!r}.{hint} ./mambanest --help lists the options.", file=sys.stderr)
+        return 2
     from . import fetch as F
     try:
         if a.cmd == "pi":

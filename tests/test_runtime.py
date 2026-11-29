@@ -324,6 +324,7 @@ def test_command_line(monkeypatch, capsys):
         with pytest.raises(SystemExit):
             main(bad)
     capsys.readouterr()
+    assert main(["-p", "hello"]) == 2 and "go after --, for example: ./mambanest -- -p hello" in capsys.readouterr().err
     with pytest.raises(SystemExit) as ex:
         main(["--help"])
     out = capsys.readouterr().out

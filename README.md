@@ -45,9 +45,9 @@ How long the first start takes, measured on our machine (see [docs/USER_TEST.md]
 
 | Step | Time |
 |---|---|
-| Python packages (pip) | 6 s on a fast line |
-| pi (npm) | 7 s on a fast line |
-| 295 MB of weights and the first answer, with the 3 experts, at 100 Mbit/s | 39 s |
+| Python packages (pip) | about 10 s on a fast line |
+| pi (npm) | about 8 s on a fast line |
+| 295 MB of weights and the first answer, with the 3 experts, at 100 Mbit/s | about 40 s |
 | A later start, to the end of a short request | about 1 s |
 
 ## Try this

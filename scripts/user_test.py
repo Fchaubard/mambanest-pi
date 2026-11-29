@@ -416,9 +416,10 @@ def main(argv=None) -> int:
     res = {"machine": machine(), "node": sh([w.tools["node"], "--version"]), "python": sh([shutil.which(w.python), "--version"]), "date_utc": time.strftime("%Y-%m-%d %H:%M", time.gmtime()), "rows": [], "notes": []}
     rows = res["rows"]
 
-    def row(case: str, checked: str, ok, seconds: float, detail: str = "", result: str = "") -> None:
-        rows.append({"case": case, "checked": checked, "ok": bool(ok), "result": result or ("pass" if ok else "FAIL"), "seconds": round(seconds, 1), "detail": w.clean(detail)})
-        print(f"[{rows[-1]['result']:>9}] {case}  ({seconds:.1f} s)  {w.clean(detail)[:230]}", flush=True)
+    def row(case: str, checked: str, ok, seconds, detail: str = "", result: str = "") -> None:
+        """``seconds`` None = the row reads the run of the row before it."""
+        rows.append({"case": case, "checked": checked, "ok": bool(ok), "result": result or ("pass" if ok else "FAIL"), "seconds": None if seconds is None else round(seconds, 1), "detail": w.clean(detail)})
+        print(f"[{rows[-1]['result']:>9}] {case}  ({'same run' if seconds is None else f'{seconds:.1f} s'})  {w.clean(detail)[:230]}", flush=True)
 
     t0 = time.time()
     res["commit"] = w.git_clone()
@@ -441,7 +442,7 @@ def main(argv=None) -> int:
     row("pi is missing", "pi is installed into the clone's .pi-local with npm, no sudo, nothing global", pi_local.exists() and nothing_global and "sudo " not in r["err"].replace("no sudo", ""), r["seconds"],
         next((line.strip() for line in r["err"].splitlines() if "npm install" in line or line.strip().startswith("/")), "") + f" | .pi-local/node_modules/.bin/pi exists: {pi_local.exists()}; "
         f"npm's global folder untouched: {nothing_global}; ~/.pi made: {(w.home / '.pi').exists()}")
-    row("weights address is wrong (404)", "a plain message and exit code 2, no traceback", r["rc"] == 2 and "404" in r["err"] and "Traceback" not in r["err"], 0.0, r["err"].strip().splitlines()[-1] if r["err"].strip() else "")
+    row("weights address is wrong (404)", "a plain message and exit code 2, no traceback", r["rc"] == 2 and "404" in r["err"] and "Traceback" not in r["err"], None, r["err"].strip().splitlines()[-1] if r["err"].strip() else "")
     dead = dict(w.env, MAMBANEST_SOURCE="http://127.0.0.1:9/none", MAMBANEST_CACHE=str(work / "cache-nonet"))
     r = w.run(["--", "-p", "hi"], proj, 600, env=dead)
     row("no network for the weights", "a plain message and exit code 2, no traceback", r["rc"] == 2 and "cannot reach" in r["err"] and "Traceback" not in r["err"], r["seconds"], r["err"].strip().splitlines()[-1] if r["err"].strip() else "")
@@ -488,7 +489,7 @@ def main(argv=None) -> int:
     sums_ok = all(sha256_file(w.weights / n) == by_file[n]["sha256"] for n in on_disk)
     four = [x for x in ans if len(x["bodies"]) == 4]
     row("default k = 4: experts on demand", "the server's log shows 4 bodies (the seed first); 3 expert files were asked for after the start and are on the disk with the manifest's SHA-256",
-        bool(four) and all(x["bodies"][0] == "seed" for x in ans) and len(experts) >= 3 and len(on_disk) >= 3 and sums_ok and all(x in on_disk for x in experts), 0.0,
+        bool(four) and all(x["bodies"][0] == "seed" for x in ans) and len(experts) >= 3 and len(on_disk) >= 3 and sums_ok and all(x in on_disk for x in experts), None,
         f"bodies {','.join(four[-1]['bodies']) if four else (ans[-1]['bodies'] if ans else 'none')}; asked the server for {', '.join(experts) or 'no expert'}; on the disk: {len(on_disk)} expert files, checksums {'match' if sums_ok else 'DO NOT match'}; "
         f"{speed(ans)} tok/s")
     res["speed_k4"] = speed(ans)
@@ -621,7 +622,7 @@ def report(res: dict) -> str:
     m, fs = res["machine"], res["first_start"]
     rows = res["rows"]
     failed = [r for r in rows if not r["ok"]]
-    out = ["# User test: the launcher as a stranger meets it", "",
+    out = ["# User test: a new user's first run", "",
            f"Run on {res['date_utc']} UTC, commit `{res['commit']}`, by `scripts/user_test.py`. Machine: {m['chip']}, {m['ram_gb']} GB, macOS {m['macos']}; node {res['node']}, {res['python']}.", "",
            "## What was done", "",
            "- A local file server served the staged release under `/Fchaubard/mambanest-pi/releases/download/weights-v1/`. It answers 302 first and supports Range, as GitHub does.",
@@ -636,8 +637,9 @@ def report(res: dict) -> str:
            f"{len(rows) - len(failed)} of {len(rows)} rows passed." + (" Not passed: " + "; ".join(f"{r['case']} ({r['result']})" for r in failed) + "." if failed else ""), "",
            "| Case | What is checked | Result | Time |", "|---|---|---|---|"]
     for r in rows:
-        out.append(f"| {r['case']} | {r['checked']} | {r['result']} | {r['seconds']:.1f} s |" if r["seconds"] else f"| {r['case']} | {r['checked']} | {r['result']} | (same run) |")
+        out.append(f"| {r['case']} | {r['checked']} | {r['result']} | " + ("(same run) |" if r["seconds"] is None else f"{r['seconds']:.1f} s |"))
     out += ["", "Time is the wall time of the whole command: the launcher, the server's start, the answer, and for a new cache the downloads. For a case with several runs it is the mean.", "",
+            "For the cases that depend on the model, the detail below lists the tool calls that pi ran. It shows whether a failure comes from the calls the model wrote or from the launcher.", "",
             "## First start", "",
             "| Step | Measured |", "|---|---|",
             f"| `.venv` and the three packages (pip, from the network) | {res['venv_seconds']:.0f} s, {res['sizes']['venv_mb']} MB on the disk |",
@@ -660,7 +662,7 @@ def report(res: dict) -> str:
     if res.get("notes"):
         out += ["", "## Notes", ""] + [f"- {n}" for n in res["notes"]]
     out += ["", "## After the test", "",
-            f"- The stranger's home folder holds: {', '.join('`' + x + '`' for x in res['sizes']['home_entries']) or 'nothing'}. `~/.pi` was {'made' if res['sizes']['pi_home_made'] else 'not made'}: pi's settings for these runs are under the weights cache.",
+            f"- The test's home folder holds: {', '.join('`' + x + '`' for x in res['sizes']['home_entries']) or 'nothing'}. `~/.pi` was {'made' if res['sizes']['pi_home_made'] else 'not made'}: pi's settings for these runs are under the weights cache.",
             "- npm's global folder was not written to. pi is in the clone's `.pi-local` folder.", "",
             "## What this test does not cover", "",
             "- This project's own GitHub release. It was not public when this ran. The row with a real GitHub asset shows the redirect and the Range request against GitHub with another project's file; the weights themselves came from the local server.",
