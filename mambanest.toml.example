@@ -1,0 +1,12 @@
+# Local settings. Copy this file to mambanest.toml (next to the ./mambanest script) or to
+# ~/.config/mambanest-pi/mambanest.toml. A flag on the command line always wins over this file.
+
+[pi]
+# Which tools the model gets in pi:
+#   "off"                        a chat only
+#   "on"                         read, bash, edit, write and the web tools
+#   "read,bash,edit,write,web"   any subset; web = web_search (no key, no account) and web_fetch
+# With tools on the model runs commands and changes files in the folder you start ./mambanest in.
+# The web tools send the search text and the address of a page to the search site and to that page's host,
+# only when the model calls them.
+tools = "on"

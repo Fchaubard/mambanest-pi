@@ -1,0 +1,4 @@
+# Everything the runtime needs. No PyTorch.
+mlx==0.32.4
+numpy>=1.26
+tiktoken>=0.7

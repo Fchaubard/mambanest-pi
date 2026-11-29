@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# MambaNest for pi, in one line:   ./mambanest
+#
+# The first run makes a small Python environment next to this file (.venv: mlx, numpy, tiktoken), installs pi into
+# .pi-local/ when pi is missing (needs Node.js), downloads the weights (about 295 MB) and opens pi on the local model.
+# Later runs start in a few seconds.   ./mambanest --help   lists everything.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VENV="${MAMBANEST_VENV:-$HERE/.venv}"
+REQ="$HERE/requirements.txt"
+say() { echo "mambanest: $*" >&2; }
+
+# ── the machine ──────────────────────────────────────────────────────────────────────────────────
+if [ "$(uname -s)" != "Darwin" ]; then
+  say "this needs a Mac with Apple Silicon (M1 or later). This machine runs $(uname -s)."; exit 1
+fi
+if [ "$(uname -m)" != "arm64" ]; then
+  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = "1" ]; then
+    say "this terminal runs under Rosetta (as Intel). Open a native terminal, or run: arch -arm64 ./mambanest"; exit 1
+  fi
+  say "this needs a Mac with Apple Silicon (M1 or later). This Mac has an Intel processor."; exit 1
+fi
+OS="$(sw_vers -productVersion 2>/dev/null || echo 0)"
+if [ "${OS%%.*}" -lt 14 ] 2>/dev/null; then
+  say "this needs macOS 14 or later (MLX does). This Mac runs macOS $OS."; exit 1
+fi
+
+# ── Python and the three packages ────────────────────────────────────────────────────────────────
+py_ok() { "$1" -c 'import sys; sys.exit(0 if (3, 10) <= sys.version_info[:2] <= (3, 14) else 1)' >/dev/null 2>&1; }
+STAMP="$VENV/.ok"
+if [ ! -x "$VENV/bin/python" ] || [ ! -f "$STAMP" ] || ! cmp -s "$REQ" "$STAMP"; then
+  PY="${MAMBANEST_PYTHON:-}"
+  if [ -n "$PY" ] && ! py_ok "$PY"; then
+    say "MAMBANEST_PYTHON=$PY is not a Python 3.10 to 3.14."; exit 1
+  fi
+  for c in python3.12 python3.13 python3.11 python3.14 python3.10 python3; do
+    [ -n "$PY" ] && break
+    if command -v "$c" >/dev/null 2>&1 && py_ok "$c"; then PY="$c"; fi
+  done
+  if [ -z "$PY" ]; then
+    FOUND="$(python3 --version 2>/dev/null || echo "no python3")"
+    say "Python 3.10 to 3.14 is needed and was not found (this machine has: $FOUND)."
+    say "Install one, for example: brew install python@3.12   (or from https://www.python.org/downloads/)"
+    say "Then run ./mambanest again. To name a Python yourself: MAMBANEST_PYTHON=/path/to/python3 ./mambanest"
+    exit 1
+  fi
+  say "first run: making $VENV with $("$PY" --version 2>&1) and installing mlx, numpy and tiktoken (about 300 MB, about a minute)"
+  if ! "$PY" -m venv "$VENV"; then
+    say "could not make the Python environment in $VENV (is the folder writable? is the disk full?)"; exit 1
+  fi
+  if ! "$VENV/bin/python" -m pip install -q --disable-pip-version-check -r "$REQ"; then
+    say "installing the Python packages failed. Check the network connection and run ./mambanest again."; exit 1
+  fi
+  cp "$REQ" "$STAMP"
+fi
+
+# The folder this was started in: pi's tools (read, bash, edit, write) work there, not in this repository.
+export MAMBANEST_CWD="${MAMBANEST_CWD:-$PWD}"
+cd "$HERE"
+exec "$VENV/bin/python" -m mambanest_pi "$@"
