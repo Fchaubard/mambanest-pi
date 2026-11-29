@@ -352,6 +352,44 @@ def interactive(w: World, d: Path, wait_start: float = 25.0) -> dict:
     return {"ok": all(checks.values()), "checks": checks, "seconds": time.time() - t0}
 
 
+# ── GitHub's own file server ───────────────────────────────────────────────────────────────────────
+PUBLIC_ASSET = ("https://github.com/BurntSushi/ripgrep/releases/download/14.1.1", "ripgrep-14.1.1-aarch64-apple-darwin.tar.gz")
+
+
+def github_check(w: World) -> tuple:
+    """The downloader against a real GitHub release asset (another project's public file, 1.8 MB, never run): the whole file,
+    then the second half through a Range request. Shows that the redirect to GitHub's file server keeps the Range."""
+    import urllib.request
+    sys.path.insert(0, str(w.clone))
+    from mambanest_pi import fetch as F
+    F.USER_AGENT = "python-urllib"
+    out = w.work / "github-check"
+    out.mkdir()
+    src = F.Source(PUBLIC_ASSET[0])
+    try:
+        with src.open(PUBLIC_ASSET[1] + ".sha256") as r:
+            want = r.read().decode().split()[0]
+        whole = F.fetch(src, PUBLIC_ASSET[1], out / "whole.bin", None, want)
+        size = whole.stat().st_size
+        (out / "resumed.bin.part").write_bytes(whole.read_bytes()[:size // 2])
+        seen, real = [], urllib.request.urlopen
+
+        def spy(req, timeout=None):
+            r = real(req, timeout=timeout)
+            seen.append((req.get_header("Range"), r.status, r.url.split("/")[2], r.headers.get("Content-Range")))
+            return r
+        urllib.request.urlopen = spy
+        try:
+            F.fetch(src, PUBLIC_ASSET[1], out / "resumed.bin", size, want)
+        finally:
+            urllib.request.urlopen = real
+        rng, status, host, cr = seen[0]
+        ok = len(seen) == 1 and status == 206 and rng == f"bytes={size // 2}-" and host != "github.com" and F.sha256_file(out / "resumed.bin") == want
+        return ok, f"{size} bytes, published SHA-256 matches; the resumed half: request Range {rng}, answer {status} from {host}, Content-Range {cr}"
+    except Exception as ex:  # noqa: BLE001
+        return False, f"{type(ex).__name__}: {ex}"
+
+
 # ── the report ─────────────────────────────────────────────────────────────────────────────────────
 def machine() -> dict:
     return {"macos": sh(["sw_vers", "-productVersion"]), "chip": sh(["sysctl", "-n", "machdep.cpu.brand_string"]), "ram_gb": round(int(sh(["sysctl", "-n", "hw.memsize"]) or 0) / (1 << 30)),
@@ -425,6 +463,11 @@ def main(argv=None) -> int:
     else:
         row("no Python 3.10 to 3.14 on the PATH", f"a plain message that says what to install, exit code 1 (the PATH held only the system's python3: {sys_py})",
             r["rc"] == 1 and "Python 3.10 to 3.14 is needed" in r["err"] and "brew install python" in r["err"], r["seconds"], " ".join(x.strip() for x in r["err"].strip().splitlines()[:2]))
+
+    t1 = time.time()
+    ok, detail = github_check(w)
+    row("a real GitHub release asset (another project's public file)", "the downloader follows GitHub's redirect to its file server; a half-downloaded file is continued with a Range request (206); the published SHA-256 matches",
+        ok, time.time() - t1, detail)
 
     # ── the first real start: default settings, 4 bodies ──
     d = work / "projects" / "first_start"
@@ -620,7 +663,7 @@ def report(res: dict) -> str:
             f"- The stranger's home folder holds: {', '.join('`' + x + '`' for x in res['sizes']['home_entries']) or 'nothing'}. `~/.pi` was {'made' if res['sizes']['pi_home_made'] else 'not made'}: pi's settings for these runs are under the weights cache.",
             "- npm's global folder was not written to. pi is in the clone's `.pi-local` folder.", "",
             "## What this test does not cover", "",
-            "- The real GitHub address. The release was not published when this ran. The redirect, the Range requests and the checksums were tested against the local server only.",
+            "- This project's own GitHub release. It was not public when this ran. The row with a real GitHub asset shows the redirect and the Range request against GitHub with another project's file; the weights themselves came from the local server.",
             "- Other Macs. This ran on one machine. Other chips, macOS 14 and 15, and Python 3.10, 3.11, 3.13 and 3.14 were not tried.",
             "- An Intel Mac, a terminal under Rosetta, and a macOS older than 14. The launcher has a message for each. They were read, not run.",
             "- Long sessions. Every request here is short.", ""]
