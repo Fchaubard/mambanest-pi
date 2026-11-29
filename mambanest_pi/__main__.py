@@ -139,6 +139,7 @@ def main(argv=None) -> int:
             tools = bool(choice["builtin"] or choice["web"])
             engine, tok, lib, cfg = runtime.build(a, tools=tools, lib=lib)
             app = App(PiSession(engine, tok, a.max_tokens, **runtime.session_kwargs(cfg)), engine, lib, tok=tok, tools=tools)
+            app.say = lambda line: print(line, flush=True)
             try:
                 srv = serve(app, a.host, a.port)
             except OSError as ex:

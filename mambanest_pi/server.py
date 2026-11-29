@@ -34,6 +34,10 @@ CADENCES = ("once", "turn", "8192", "4096", "2048", "1024")
 REPEAT_NOTE = "\n(I tried the same step twice and it did not get me further. I am stopping here; please check it or tell me what to change.)"
 
 
+def calls_names(calls: list) -> list:
+    return [c["name"] if c.get("ok") else "(not valid JSON)" for c in calls]
+
+
 class App:
     def __init__(self, session, engine, library=None, tok=None, tools: bool = True, log=None) -> None:
         self.s, self.e, self.lib = session, engine, library
@@ -44,6 +48,7 @@ class App:
         self.served = 0
         self.hist: list = []                   # what the engine has read: [(role, text, calls)], the last answer included
         self.log = log                         # a list that collects one record per answer
+        self.say = None                        # a function that gets one line per answer (the server's log)
         self.greps = self.grep_hits = 0        # lookups on the tape in this server's life
         self.repeats_stopped = 0               # tool calls the repeat guard did not send
         self.tools_last: list = []             # the tools the client offered in its last request
@@ -196,6 +201,10 @@ class App:
                         "mambanest": {"tok_s": round(last["decode_tok_s"], 1), "ttft_s": round(last["ttft_s"] or 0.0, 3), "ttft_request_s": round(t_first or 0.0, 3),
                                       "seconds": round(time.perf_counter() - t_req, 3), "bodies": last["members"], "finish": last["finish"],
                                       "greps": last["greps"], "grep_hits": last["grep_hits"], "calls": [{k: c[k] for k in ("name", "ok")} for c in last["calls"]]}}
+                if self.say is not None:                              # one line per answer in the server's log
+                    m = info["mambanest"]
+                    self.say(f"answer {self.served}: {last['tokens']} tokens, {m['tok_s']} tok/s, first after {m['ttft_request_s']} s, bodies {','.join(last['members'])}, "
+                             f"calls {','.join(calls_names(last['calls'])) or 'none'}, tape lookups {last['greps']}, ended by {info['finish']}")
                 if self.log is not None:
                     self.log.append({"turns_in": len(turns), "continued": bool(h and len(key) > h), **info["mambanest"], "tokens": last["tokens"], "pos": last["pos"]})
                 yield "done", info
