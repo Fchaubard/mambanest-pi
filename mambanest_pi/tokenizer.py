@@ -4,14 +4,17 @@ o200k_base has 200,019 ids (0..199,998 are text, ``<|endoftext|>`` = 199,999). T
 above that range. Text is always encoded with ``encode_ordinary``: a message that holds the literal string
 ``<|im_start|>`` is read as text, never as the control token.
 
-tiktoken downloads the o200k_base vocabulary once (about 3.6 MB) and keeps it in its own cache.
+tiktoken downloads the o200k_base vocabulary once (about 3.6 MB, from OpenAI's public file server) and checks its SHA-256.
+By default it keeps the file in the system's temp folder, which a restart may clear. Here it is kept next to the weights
+(``<cache>/tiktoken``), so a later start needs no network. ``TIKTOKEN_CACHE_DIR`` names another folder.
 """
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from typing import Iterable
 
-import tiktoken
+from .fetch import FetchError, default_cache
 
 BASE_ENCODING = "o200k_base"
 
@@ -31,7 +34,13 @@ VOCAB_PAD_MULTIPLE = 64   # the output layer has a multiple of 64 rows
 
 class Tokenizer:
     def __init__(self) -> None:
-        base = tiktoken.get_encoding(BASE_ENCODING)
+        os.environ.setdefault("TIKTOKEN_CACHE_DIR", str(default_cache() / "tiktoken"))
+        import tiktoken
+        try:
+            base = tiktoken.get_encoding(BASE_ENCODING)
+        except Exception as ex:  # noqa: BLE001  the download of the vocabulary failed (tiktoken raises what its HTTP library raises)
+            raise FetchError(f"tiktoken could not load its vocabulary ({BASE_ENCODING}, about 3.6 MB, downloaded once to {os.environ['TIKTOKEN_CACHE_DIR']}): "
+                             f"{type(ex).__name__}. Check the network connection and run again.") from None
         specials = dict(base._special_tokens)
         n_base = base.n_vocab
         for i, tok in enumerate(SPECIAL_TOKENS):

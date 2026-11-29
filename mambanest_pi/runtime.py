@@ -13,7 +13,11 @@ MAX_K = 4
 SAMPLER_FALLBACK = {"temperature": 0.7, "min_p": 0.05, "top_k": 0, "repetition_penalty": 1.15}
 
 
-def library(a, log=print, out=None):
+def say(line: str) -> None:
+    print(line, flush=True)                # flushed: the server's output is a log file that is read while it runs
+
+
+def library(a, log=say, out=None):
     from . import fetch as F
     return F.Library(getattr(a, "source", "") or None, log=log, out=out)
 
@@ -23,7 +27,7 @@ def release_tools(lib):
     return lib.man.get("pi", {}).get("tools", False)
 
 
-def build(a, tools: bool, log=print, lib=None):
+def build(a, tools: bool, log=say, lib=None):
     """(engine, tokenizer, library, the manifest's pi entry) for the parsed arguments ``a``. Downloads what is missing."""
     from . import engine as E
     from .router import TfidfRouter

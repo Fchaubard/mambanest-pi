@@ -248,3 +248,24 @@ def test_a_local_folder_is_a_source_too(tmp_path):
     (root / "seed_int6.safetensors").unlink()
     with pytest.raises(F.FetchError, match="is not in the folder"):
         lib.path("seed")
+
+
+def test_an_expert_that_cannot_be_downloaded_fails_fast_and_is_not_tried_again_at_once(web, tmp_path, monkeypatch):
+    url, h = web()
+    manifest(web.root, experts=("0.1", "0.2", "0.3"))
+    said = []
+    lib = F.Library(url, cache=tmp_path / "cache", log=said.append, out=open(os.devnull, "w"), min_free_gb=0)
+    assert lib.ensure("0.1")
+    with socket.socket() as s:                                               # the network goes away
+        s.bind(("127.0.0.1", 0))
+        lib._source = F.Source(f"http://127.0.0.1:{s.getsockname()[1]}/x")
+    monkeypatch.setattr(F.time, "sleep", lambda s: None)
+    tries = []
+    real = F.Source.open
+    monkeypatch.setattr(F.Source, "open", lambda self, name, start=0, timeout=30.0: (tries.append(name), real(self, name, start, timeout))[1])
+    assert not lib.ensure("0.2") and len(tries) == 2                         # one try and one retry
+    assert not lib.ensure("0.3") and len(tries) == 2                         # no new try for two minutes
+    assert lib.ensure("0.1") and len(said) == 1 and "could not be downloaded" in said[0]      # what is on the disk still works; said once
+    lib.retry_after = 0.0
+    lib._source = F.Source(url)                                              # the network is back
+    assert lib.ensure("0.3") and lib.cached() == ["0.1", "0.3"]

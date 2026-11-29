@@ -38,6 +38,7 @@ from . import WEIGHTS
 DEFAULT_SOURCE = f"https://github.com/Fchaubard/mambanest-pi/releases/download/{WEIGHTS}"
 MANIFEST = "manifest.json"
 CHUNK = 1 << 20
+RETRY_PAUSE = 120.0          # after an expert could not be downloaded, seconds before the next try
 SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 USER_AGENT = "mambanest-pi"
 
@@ -94,7 +95,7 @@ class Source:
     def url(self, name: str) -> str:
         return f"{self.spec}/{urllib.parse.quote(name)}"
 
-    def open(self, name: str, start: int = 0, timeout: float = 60.0):
+    def open(self, name: str, start: int = 0, timeout: float = 30.0):
         if self.kind == "dir":
             try:
                 f = open(Path(self.spec) / name, "rb")
@@ -251,6 +252,7 @@ class Library:
         self.cache_gb = float(os.environ.get("MAMBANEST_CACHE_GB", "0") or 0)       # 0 = no cap on the experts kept on the disk
         self.in_use = lambda: ()                                                    # the experts that must not be evicted (set by the runtime)
         self.warned = False
+        self.retry_after = 0.0                                                      # no on-demand download before this time (the last one failed)
         self._source_spec, self._source = source, None
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
@@ -299,7 +301,7 @@ class Library:
     def missing_bytes(self, whats) -> int:
         return sum(self.info(w)["bytes"] for w in whats if not self.have(w))
 
-    def path(self, what: str, quiet: bool = False) -> Path:
+    def path(self, what: str, quiet: bool = False, retries: int = 4) -> Path:
         """The local file of ``what`` ("head", "seed", "router:<kind>", or an expert's id), downloaded when missing."""
         i = self.info(what)
         f = self.dir / i["file"]
@@ -309,7 +311,7 @@ class Library:
             raise FetchError(f"{i['file']} is not on this disk and MAMBANEST_OFFLINE is set: nothing is downloaded")
         self.make_room(i["bytes"], keep=(what,))
         prog = None if quiet else Progress(i["file"], self.out)
-        fetch(self.source, i["file"], f, i["bytes"], i["sha256"], prog, min_free_gb=self.min_free_gb)
+        fetch(self.source, i["file"], f, i["bytes"], i["sha256"], prog, retries=retries, min_free_gb=self.min_free_gb)
         if prog:
             prog.done(i["bytes"])
         return f
@@ -333,15 +335,20 @@ class Library:
         return freed
 
     def ensure(self, what: str) -> bool:
-        """True when ``what`` is on the disk (fetched now if needed). False when it cannot be: no room, no network."""
+        """True when ``what`` is on the disk (fetched now if needed). False when it cannot be: no room, no network.
+        The engine asks this in the middle of an answer, so a failure must be quick: one retry, and after a failure no
+        other download is tried for ``RETRY_PAUSE`` seconds (the router then chooses among the experts on this disk)."""
+        if not self.have(what) and time.time() < self.retry_after:
+            return False
         try:
-            f = self.path(what)
+            f = self.path(what, retries=1)
             os.utime(f)                                              # the time of the last use: what make_room sorts by
             return True
         except (FetchError, OSError) as ex:
+            self.retry_after = time.time() + RETRY_PAUSE
             if not self.warned and not offline():
                 self.warned = True
-                self.log(f"  [an expert could not be fetched ({ex}); the router chooses among the experts on this disk]")
+                self.log(f"  [an expert could not be downloaded ({ex}); the router chooses among the experts on this disk]")
             return False
 
     def cached(self) -> list[str]:

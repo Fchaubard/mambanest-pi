@@ -408,6 +408,24 @@ def main(argv=None) -> int:
     r = w.run(["--", "-p", "hi"], proj, 600, env=dead)
     row("no network for the weights", "a plain message and exit code 2, no traceback", r["rc"] == 2 and "cannot reach" in r["err"] and "Traceback" not in r["err"], r["seconds"], r["err"].strip().splitlines()[-1] if r["err"].strip() else "")
 
+    nonode = dict(w.env, PATH=f"{work / 'bin-nonode'}:/usr/bin:/bin:/usr/sbin:/sbin", MAMBANEST_CACHE=str(work / "cache-nonode"), MAMBANEST_PI="")
+    (work / "bin-nonode").mkdir()
+    (work / "bin-nonode" / w.python).symlink_to(shutil.which(w.python))
+    moved = w.clone / ".pi-local-aside"
+    (w.clone / ".pi-local").rename(moved)                                 # as on a machine where pi was never installed
+    r = w.run(["--", "-p", "hi"], proj, 120, env=nonode)
+    moved.rename(w.clone / ".pi-local")
+    row("no Node.js on the PATH", "a plain message that names Node and the plain chat, exit code 3, nothing installed", r["rc"] == 3 and "pi needs Node.js" in r["err"] and "./mambanest chat" in r["err"] and "Traceback" not in r["err"],
+        r["seconds"], r["err"].strip().splitlines()[-1] if r["err"].strip() else "")
+    nopy = dict(w.env, PATH="/usr/bin:/bin:/usr/sbin:/sbin", MAMBANEST_VENV=str(work / "venv-nopython"))
+    r = w.run(["--help"], proj, 120, env=nopy)
+    sys_py = sh(["/usr/bin/python3", "--version"]) or "none"
+    if (work / "venv-nopython").exists():
+        res["notes"].append(f"The system's own python3 ({sys_py}) is new enough, so the row 'no Python 3.10 to 3.14' could not show the message on this machine.")
+    else:
+        row("no Python 3.10 to 3.14 on the PATH", f"a plain message that says what to install, exit code 1 (the PATH held only the system's python3: {sys_py})",
+            r["rc"] == 1 and "Python 3.10 to 3.14 is needed" in r["err"] and "brew install python" in r["err"], r["seconds"], " ".join(x.strip() for x in r["err"].strip().splitlines()[:2]))
+
     # ── the first real start: default settings, 4 bodies ──
     d = work / "projects" / "first_start"
     d.mkdir(parents=True)
@@ -475,7 +493,7 @@ def main(argv=None) -> int:
     ev = events(r["out"])
     toml.unlink()
     row("mambanest.toml: tools = \"read\"", "the start line names the file; only read was offered (no bash, edit, write or web run)", r["rc"] == 0 and "read (from mambanest.toml" in r["err"] and all(n == "read" for n, _a, _e, _t in tool_runs(ev)),
-        r["seconds"], f"{[x for x in r['err'].splitlines() if x.startswith('tools:')][0][:60] if 'tools:' in r['err'] else ''} | {said(r, ev)}")
+        r["seconds"], f"start line: {[x for x in r['err'].splitlines() if x.startswith('tools:')][0].split(';')[0] if 'tools:' in r['err'] else '(none)'}). {said(r, ev)}")
 
     # ── the other commands ──
     d = work / "projects" / "chat"
@@ -505,6 +523,18 @@ def main(argv=None) -> int:
     ok, why = check(r, ev) if r["rc"] == 0 else (False, f"exit code {r['rc']}: {r['err'][-200:]}")
     row("second start with MAMBANEST_OFFLINE=1 and no experts on the disk", "starts from the cache without any download; the seed answers alone", ok and bool(ans) and all(x["bodies"] == ["seed"] for x in ans) and not r["assets"], r["seconds"],
         f"bodies {','.join(ans[-1]['bodies']) if ans else 'none'}; files asked for: {len(r['assets'])}; {why}")
+
+    nonet = dict(w.env, MAMBANEST_SOURCE="http://127.0.0.1:9/none")
+    d = work / "projects" / "nonet"
+    d.mkdir(parents=True)
+    prompt, check = case_list(d)
+    r = w.run(["--", "--mode", "json", "-p", prompt], d, 300, env=nonet)
+    ev = events(r["out"])
+    ans = answers(r["server_log"])
+    ok, why = check(r, ev) if r["rc"] == 0 else (False, f"exit code {r['rc']}: {r['err'][-200:]}")
+    row("second start with the network gone (no setting)", "the experts cannot be downloaded: the server says so once in its log and the seed answers alone, without a long wait",
+        ok and bool(ans) and all(x["bodies"] == ["seed"] for x in ans) and "could not be downloaded" in r["server_log"] and r["seconds"] < 30, r["seconds"],
+        f"bodies {','.join(ans[-1]['bodies']) if ans else 'none'}; {why}; server log: {next((x.strip()[:150] for x in r['server_log'].splitlines() if 'could not be' in x), '(no line)')}")
 
     # ── a first start over a slower line: the same downloads at 100 Mbit/s ──
     slow = World.__new__(World)
@@ -584,13 +614,15 @@ def report(res: dict) -> str:
         for x in c["runs"]:
             bodies = x["answers"][-1]["bodies"] if x["answers"] else []
             out.append(f"- seed {x['seed']}: {'pass' if x['ok'] else 'FAIL'} in {x['seconds']:.1f} s ({len(bodies)} bodies, {speed(x['answers'])} tok/s). {x['why']}. {x['what']}")
+    if res.get("notes"):
+        out += ["", "## Notes", ""] + [f"- {n}" for n in res["notes"]]
     out += ["", "## After the test", "",
             f"- The stranger's home folder holds: {', '.join('`' + x + '`' for x in res['sizes']['home_entries']) or 'nothing'}. `~/.pi` was {'made' if res['sizes']['pi_home_made'] else 'not made'}: pi's settings for these runs are under the weights cache.",
             "- npm's global folder was not written to. pi is in the clone's `.pi-local` folder.", "",
             "## What this test does not cover", "",
             "- The real GitHub address. The release was not published when this ran. The redirect, the Range requests and the checksums were tested against the local server only.",
             "- Other Macs. This ran on one machine. Other chips, macOS 14 and 15, and Python 3.10, 3.11, 3.13 and 3.14 were not tried.",
-            "- A machine without Node, without Python or with an old macOS: the launcher's messages for these are covered by unit tests of the Python part; the bash checks were read, not run on such a machine.",
+            "- An Intel Mac, a terminal under Rosetta, and a macOS older than 14. The launcher has a message for each. They were read, not run.",
             "- Long sessions. Every request here is short.", ""]
     return "\n".join(out)
 

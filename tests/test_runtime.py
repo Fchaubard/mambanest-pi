@@ -328,3 +328,19 @@ def test_command_line(monkeypatch, capsys):
         main(["--help"])
     out = capsys.readouterr().out
     assert ex.value.code == 0 and "./mambanest --tools off" in out and "MAMBANEST_SOURCE" in out and "--k N" in out
+
+
+def test_the_vocabulary_is_kept_next_to_the_weights(tmp_path, monkeypatch):
+    import os
+
+    import tiktoken
+
+    from mambanest_pi import fetch
+    from mambanest_pi.tokenizer import Tokenizer
+    monkeypatch.delenv("TIKTOKEN_CACHE_DIR", raising=False)
+    monkeypatch.setenv("MAMBANEST_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(tiktoken, "get_encoding", lambda name: (_ for _ in ()).throw(OSError("no route to host")))
+    with pytest.raises(fetch.FetchError, match="tiktoken could not load its vocabulary.*network"):
+        Tokenizer()
+    assert os.environ["TIKTOKEN_CACHE_DIR"] == str(tmp_path / "cache" / "tiktoken")
+    monkeypatch.delenv("TIKTOKEN_CACHE_DIR", raising=False)                  # set by Tokenizer, not by monkeypatch: remove it by hand

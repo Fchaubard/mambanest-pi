@@ -5,7 +5,12 @@
 # .pi-local/ when pi is missing (needs Node.js), downloads the weights (about 295 MB) and opens pi on the local model.
 # Later runs start in a few seconds.   ./mambanest --help   lists everything.
 set -euo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do                                   # started through a symbolic link: find the real file
+  LINK="$(readlink "$SELF")"
+  case "$LINK" in /*) SELF="$LINK" ;; *) SELF="$(dirname "$SELF")/$LINK" ;; esac
+done
+HERE="$(cd "$(dirname "$SELF")" && pwd)"
 VENV="${MAMBANEST_VENV:-$HERE/.venv}"
 REQ="$HERE/requirements.txt"
 say() { echo "mambanest: $*" >&2; }
