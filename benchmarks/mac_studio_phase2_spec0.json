@@ -1,0 +1,233 @@
+{
+  "machine": {
+    "timestamp_utc": "2026-12-24T17:32:27Z",
+    "bundle_root": "/Volumes/MambaNestLib/MambaNest-Mac-Prof",
+    "os": "macOS-15.6-arm64-arm-64bit",
+    "hw_model": "Mac16,9",
+    "cpu_brand": "Apple M4 Max",
+    "ram_gb": 36.0,
+    "mlx_version": "0.32.4",
+    "mlx_metal_gpu_arch_env": "<unset>",
+    "python_version": "3.12.16",
+    "metal_device": {
+      "device_name": "Apple M4 Max",
+      "max_recommended_working_set_size": 28991029248,
+      "memory_size": 38654705664,
+      "architecture": "applegpu_g16s"
+    }
+  },
+  "baseline_verification": {
+    "exact_greedy_matches": "5/5",
+    "max_nll_abs_diff": 0.0,
+    "tier1_or_tier3_lossless_pass": true,
+    "tier2_quant_nll_gate_pass": true,
+    "details": [
+      {
+        "id": "p1_code_quicksort",
+        "exact_greedy_match": true,
+        "first_mismatch_idx": null,
+        "baseline_tok_s": 139.37,
+        "current_tok_s": 181.49,
+        "speedup_x": 1.302,
+        "nll_abs_diff": 0.0
+      },
+      {
+        "id": "p2_3head_recall_and_math_slots",
+        "exact_greedy_match": true,
+        "first_mismatch_idx": null,
+        "baseline_tok_s": 129.95,
+        "current_tok_s": 180.52,
+        "speedup_x": 1.389,
+        "nll_abs_diff": 0.0
+      },
+      {
+        "id": "p3_tool_call_math",
+        "exact_greedy_match": true,
+        "first_mismatch_idx": null,
+        "baseline_tok_s": 139.41,
+        "current_tok_s": 180.38,
+        "speedup_x": 1.294,
+        "nll_abs_diff": 0.0
+      },
+      {
+        "id": "p4_post_tool_sparse_cache",
+        "exact_greedy_match": true,
+        "first_mismatch_idx": null,
+        "baseline_tok_s": 133.62,
+        "current_tok_s": 182.25,
+        "speedup_x": 1.364,
+        "nll_abs_diff": 0.0
+      },
+      {
+        "id": "p5_prose_explanation",
+        "exact_greedy_match": true,
+        "first_mismatch_idx": null,
+        "baseline_tok_s": 130.48,
+        "current_tok_s": 181.11,
+        "speedup_x": 1.388,
+        "nll_abs_diff": 0.0
+      }
+    ]
+  },
+  "bench": {
+    "profiles_800m_k4": [
+      {
+        "id": "p1_code_quicksort",
+        "members": [
+          "seed",
+          "0.89t",
+          "pi81mb6t-c0-89-s15",
+          "0.273"
+        ],
+        "n_tokens": 128,
+        "feed_ms": 33.07,
+        "ttft_ms": 4.41,
+        "steady_tok_s": 181.18,
+        "steady_ms_per_tok": 5.52,
+        "e2e_tok_s": 181.46,
+        "text_preview": "```python\ndef merge_intervals(intervals):\n    \"\"\"\n    Merge a list of [start, end] intervals.\n    Returns a new list of merged intervals sorted by start.\n    \"\"\"\n    if not intervals:\n        return ["
+      },
+      {
+        "id": "p2_3head_recall_and_math_slots",
+        "members": [
+          "seed",
+          "pi81m-v2r11-liveweb-grounding",
+          "pi81m-v2r11-human-chat-math",
+          "pi81m-v2r11-memgpt-persona-recall"
+        ],
+        "n_tokens": 65,
+        "feed_ms": 49.99,
+        "ttft_ms": 5.23,
+        "steady_tok_s": 181.48,
+        "steady_ms_per_tok": 5.51,
+        "e2e_tok_s": 181.63,
+        "text_preview": "1. Identify the 4 quarterly milestones you want to allocate funds for.  \n2. List the amounts and deadlines for each milestone.  \n3. Assign a budget amount to each milestone based on its importance and"
+      },
+      {
+        "id": "p3_tool_call_math",
+        "members": [
+          "seed",
+          "pi81m-v2r11-human-chat-math",
+          "pi80m-r22t-c0-968-s023",
+          "pi80m-r13t-c0-968-s18"
+        ],
+        "n_tokens": 44,
+        "feed_ms": 36.99,
+        "ttft_ms": 4.43,
+        "steady_tok_s": 181.22,
+        "steady_ms_per_tok": 5.52,
+        "e2e_tok_s": 182.03,
+        "text_preview": "{\"name\": \"bash\", \"arguments\": {\"command\": \"python3 -c \\\"import math; print(f'{math.tanh(1.75) * 4321:.6f}')\\\"\"}}"
+      },
+      {
+        "id": "p4_post_tool_sparse_cache",
+        "members": [
+          "seed",
+          "pi81m-v2r11-python-algorithms",
+          "pi81m-v2r11-memgpt-persona-recall",
+          "0.48"
+        ],
+        "n_tokens": 20,
+        "feed_ms": 68.19,
+        "ttft_ms": 7.45,
+        "steady_tok_s": 183.33,
+        "steady_ms_per_tok": 5.45,
+        "e2e_tok_s": 180.04,
+        "text_preview": "The hyperbolic tangent of 1.2 is approximately 0.83365461."
+      },
+      {
+        "id": "p5_prose_explanation",
+        "members": [
+          "seed",
+          "pi81m-memgpt-rounds",
+          "pi81m-v2r11-memgpt-persona-recall",
+          "pi81m-v2r11-python-algorithms"
+        ],
+        "n_tokens": 82,
+        "feed_ms": 36.85,
+        "ttft_ms": 4.46,
+        "steady_tok_s": 181.09,
+        "steady_ms_per_tok": 5.52,
+        "e2e_tok_s": 181.51,
+        "text_preview": "State-space models decode in O(1) memory per step because they use a single linear transformation to compute the hidden state, which is linear in the input size. This linearity is achieved by using a "
+      }
+    ],
+    "reroute_recompile_audit": {
+      "panels_tested": 6,
+      "per_switch_ttft_ms": [
+        4.82,
+        3.97,
+        3.83,
+        3.8,
+        3.88,
+        3.75
+      ],
+      "median_switch_ttft_ms": 3.85,
+      "dual_fns_before": 4,
+      "dual_fns_after": 4,
+      "dual_fns_growth": 0,
+      "metal_mem_before_mb": {
+        "active_mb": 5899.16,
+        "peak_mb": 6227.87,
+        "cache_mb": 256.26
+      },
+      "metal_mem_after_mb": {
+        "active_mb": 6143.12,
+        "peak_mb": 6375.71,
+        "cache_mb": 195.32
+      }
+    },
+    "window_boundary_pass": true,
+    "window_boundary_error": "",
+    "seed_k_matrix": [
+      {
+        "seed_size": "800m",
+        "k": 4,
+        "steady_tok_s": 180.71,
+        "ms_per_tok": 5.53,
+        "ttft_ms": 4.38,
+        "active_mem_mb": 8729.9
+      },
+      {
+        "seed_size": "800m",
+        "k": 1,
+        "steady_tok_s": 249.7,
+        "ms_per_tok": 4.0,
+        "ttft_ms": 2.01,
+        "active_mem_mb": 8282.3
+      },
+      {
+        "seed_size": "400m",
+        "k": 4,
+        "steady_tok_s": 230.55,
+        "ms_per_tok": 4.34,
+        "ttft_ms": 3.98,
+        "active_mem_mb": 10212.38
+      },
+      {
+        "seed_size": "400m",
+        "k": 1,
+        "steady_tok_s": 356.57,
+        "ms_per_tok": 2.8,
+        "ttft_ms": 1.85,
+        "active_mem_mb": 11676.54
+      },
+      {
+        "seed_size": "80m",
+        "k": 4,
+        "steady_tok_s": 537.47,
+        "ms_per_tok": 1.86,
+        "ttft_ms": 1.4,
+        "active_mem_mb": 12570.55
+      },
+      {
+        "seed_size": "80m",
+        "k": 1,
+        "steady_tok_s": 878.08,
+        "ms_per_tok": 1.14,
+        "ttft_ms": 0.91,
+        "active_mem_mb": 8727.66
+      }
+    ]
+  }
+}

@@ -44,9 +44,9 @@ from pi_harness.runtime.hidden_mlx import (  # noqa: E402
     resolve_align_body_ids,
 )
 
-TSHIRT_RELEASE_SUBDIR = "tshirt_seeds_grpo_v7"
+TSHIRT_RELEASE_SUBDIR = os.environ.get("MAMBANEST_TSHIRT_SUBDIR", "tshirt_seeds_grpo_v7").strip() or "tshirt_seeds_grpo_v7"
 TSHIRT_LEGACY_SUBDIR = "tshirt_seeds_grpo_v7"
-TSHIRT_FALLBACK_SUBDIRS = ("tshirt_seeds_grpo_v7", "tshirt_seeds_grpo_v9", "tshirt_seeds_grpo_v5_r4", "tshirt_seeds_grpo_v5_r3", "tshirt_seeds_grpo_v3", "tshirt_seeds_sft")
+TSHIRT_FALLBACK_SUBDIRS = ("tshirt_seeds_grpo_v10", "tshirt_seeds_sft_v10", "tshirt_seeds_grpo_v9", "tshirt_seeds_grpo_v7", "tshirt_seeds_grpo_v5_r4", "tshirt_seeds_grpo_v5_r3", "tshirt_seeds_grpo_v3", "tshirt_seeds_sft")
 DUAL_WIDTH_GATE_FILE = "dual_width_gate_mlp64.safetensors"
 GATE_TRAINED_SIZES = frozenset({"40m", "400m", "800m", "4b"})
 GATE_SEED_PRIORS = {

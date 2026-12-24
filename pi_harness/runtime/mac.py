@@ -86,7 +86,7 @@ def speed_note(k: int) -> str:
 
 
 PI_MANIFEST = "v3"          # the release ./mambanest --lib pi runs when no --manifest is given (v1 = pi-seed-v3-final; v2 = pi-seed-x1-a; v3 = pi-seed-x1-g, agent pifix)
-PI_LIB_DEFAULT_MANIFESTS = {"pi-memgpt-v2": "v8", "pi-memgpt-2048": "v1", "pi-memgpt-4096": "v5_8192_r2", "pi-memgpt-8192": "v5_8192_r2"}
+PI_LIB_DEFAULT_MANIFESTS = {"pi-wholenest-v10": "wholenest_v10", "pi-memgpt-v2": "v8", "pi-memgpt-2048": "v1", "pi-memgpt-4096": "v5_8192_r2", "pi-memgpt-8192": "v5_8192_r2"}
 PI_LIB_ALIASES = {"pi-memgpt-8192": "pi-memgpt-4096"}
 
 
@@ -658,8 +658,9 @@ def build(a, log=print):
         # hidden space: pretrain-only leaves never saw `<|im_start|>`, `<|im_end|>`, `<|tool_call|>`, or `<|tape_on|>`, whereas all
         # `3,023` `piseed-81m` / `pi_harness` experts share the exact `pi` chat/tool/tape token grammar and hidden frame.
         pi_aligned = {
-            e["vertex"] for e in man.get("experts", [])
-            if "leaf_ctree7_" not in str(e.get("source", "")) and str(e.get("warm_seed", "")) != "mn-seed-a-final-81m"
+            e.get("vertex", e.get("id")) for e in man.get("experts", [])
+            if bool(e.get("pi_post_trained") or e.get("v10_post_trained"))
+            or ("leaf_ctree7_" not in str(e.get("source", "")) and str(e.get("warm_seed", "")) != "mn-seed-a-final-81m")
         }
         if pi_aligned:
             allowed_experts = pi_aligned & set(library.experts)
