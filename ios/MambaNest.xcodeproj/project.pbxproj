@@ -1,0 +1,307 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B10000010000000000000001 /* MambaNestApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000010000000000000001 /* MambaNestApp.swift */; };
+		B10000020000000000000001 /* MambaPackLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000001 /* MambaPackLoader.swift */; };
+		B10000030000000000000001 /* SomaTokenizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000030000000000000001 /* SomaTokenizer.swift */; };
+		B10000040000000000000001 /* MemGPTTape.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000040000000000000001 /* MemGPTTape.swift */; };
+		B10000050000000000000001 /* MambaMetalEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000050000000000000001 /* MambaMetalEngine.swift */; };
+		B10000060000000000000001 /* HybridRouterCombiner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000060000000000000001 /* HybridRouterCombiner.swift */; };
+		B10000070000000000000001 /* MambaSessionEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000070000000000000001 /* MambaSessionEngine.swift */; };
+		B100000E0000000000000001 /* MambaModelDownloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000E0000000000000001 /* MambaModelDownloader.swift */; };
+		B10000080000000000000001 /* PiToolsExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000080000000000000001 /* PiToolsExecutor.swift */; };
+		B10000090000000000000001 /* ChatModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000090000000000000001 /* ChatModels.swift */; };
+		B100000A0000000000000001 /* ChatViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000A0000000000000001 /* ChatViewModel.swift */; };
+		B100000B0000000000000001 /* MessageBubbleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000B0000000000000001 /* MessageBubbleView.swift */; };
+		B100000C0000000000000001 /* NestControlSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000C0000000000000001 /* NestControlSheet.swift */; };
+		B100000D0000000000000001 /* ChatRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000D0000000000000001 /* ChatRootView.swift */; };
+		B20000010000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000001 /* Assets.xcassets */; };
+		B20000020000000000000001 /* Models in Resources */ = {isa = PBXBuildFile; fileRef = A20000020000000000000001 /* Models */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A10000010000000000000001 /* MambaNestApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MambaNestApp.swift; path = MambaNestApp/MambaNestApp.swift; sourceTree = "<group>"; };
+		A10000020000000000000001 /* MambaPackLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MambaPackLoader.swift; path = MambaNestApp/Engine/MambaPackLoader.swift; sourceTree = "<group>"; };
+		A10000030000000000000001 /* SomaTokenizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SomaTokenizer.swift; path = MambaNestApp/Engine/SomaTokenizer.swift; sourceTree = "<group>"; };
+		A10000040000000000000001 /* MemGPTTape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MemGPTTape.swift; path = MambaNestApp/Engine/MemGPTTape.swift; sourceTree = "<group>"; };
+		A10000050000000000000001 /* MambaMetalEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MambaMetalEngine.swift; path = MambaNestApp/Engine/MambaMetalEngine.swift; sourceTree = "<group>"; };
+		A10000060000000000000001 /* HybridRouterCombiner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HybridRouterCombiner.swift; path = MambaNestApp/Engine/HybridRouterCombiner.swift; sourceTree = "<group>"; };
+		A10000070000000000000001 /* MambaSessionEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MambaSessionEngine.swift; path = MambaNestApp/Engine/MambaSessionEngine.swift; sourceTree = "<group>"; };
+		A100000E0000000000000001 /* MambaModelDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MambaModelDownloader.swift; path = MambaNestApp/Engine/MambaModelDownloader.swift; sourceTree = "<group>"; };
+		A10000080000000000000001 /* PiToolsExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PiToolsExecutor.swift; path = MambaNestApp/Tools/PiToolsExecutor.swift; sourceTree = "<group>"; };
+		A10000090000000000000001 /* ChatModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ChatModels.swift; path = MambaNestApp/ViewModels/ChatModels.swift; sourceTree = "<group>"; };
+		A100000A0000000000000001 /* ChatViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ChatViewModel.swift; path = MambaNestApp/ViewModels/ChatViewModel.swift; sourceTree = "<group>"; };
+		A100000B0000000000000001 /* MessageBubbleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MessageBubbleView.swift; path = MambaNestApp/Views/MessageBubbleView.swift; sourceTree = "<group>"; };
+		A100000C0000000000000001 /* NestControlSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NestControlSheet.swift; path = MambaNestApp/Views/NestControlSheet.swift; sourceTree = "<group>"; };
+		A100000D0000000000000001 /* ChatRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ChatRootView.swift; path = MambaNestApp/Views/ChatRootView.swift; sourceTree = "<group>"; };
+		A20000010000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = MambaNestApp/Assets.xcassets; sourceTree = "<group>"; };
+		A20000020000000000000001 /* Models */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Models; path = MambaNestApp/Resources/Models; sourceTree = "<group>"; };
+		A20000030000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = MambaNestApp/Info.plist; sourceTree = "<group>"; };
+		A20000040000000000000001 /* MambaNestApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = MambaNestApp.entitlements; path = MambaNestApp/MambaNestApp.entitlements; sourceTree = "<group>"; };
+		A30000010000000000000001 /* MambaNest.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MambaNest.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		C10000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		D10000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				D10000020000000000000001 /* MambaNestApp */,
+				D10000030000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		D10000020000000000000001 /* MambaNestApp */ = {
+			isa = PBXGroup;
+			children = (
+				A10000010000000000000001 /* MambaNestApp.swift */,
+				A10000020000000000000001 /* MambaPackLoader.swift */,
+				A10000030000000000000001 /* SomaTokenizer.swift */,
+				A10000040000000000000001 /* MemGPTTape.swift */,
+				A10000050000000000000001 /* MambaMetalEngine.swift */,
+				A10000060000000000000001 /* HybridRouterCombiner.swift */,
+				A10000070000000000000001 /* MambaSessionEngine.swift */,
+				A100000E0000000000000001 /* MambaModelDownloader.swift */,
+				A10000080000000000000001 /* PiToolsExecutor.swift */,
+				A10000090000000000000001 /* ChatModels.swift */,
+				A100000A0000000000000001 /* ChatViewModel.swift */,
+				A100000B0000000000000001 /* MessageBubbleView.swift */,
+				A100000C0000000000000001 /* NestControlSheet.swift */,
+				A100000D0000000000000001 /* ChatRootView.swift */,
+				A20000010000000000000001 /* Assets.xcassets */,
+				A20000020000000000000001 /* Models */,
+				A20000030000000000000001 /* Info.plist */,
+				A20000040000000000000001 /* MambaNestApp.entitlements */,
+			);
+			name = MambaNestApp;
+			sourceTree = "<group>";
+		};
+		D10000030000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A30000010000000000000001 /* MambaNest.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		E10000010000000000000001 /* MambaNest */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F10000020000000000000001 /* Build configuration list for PBXNativeTarget "MambaNest" */;
+			buildPhases = (
+				C20000010000000000000001 /* Sources */,
+				C10000010000000000000001 /* Frameworks */,
+				C30000010000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MambaNest;
+			productName = MambaNest;
+			productReference = A30000010000000000000001 /* MambaNest.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		E20000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					E10000010000000000000001 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+				};
+			};
+			buildConfigurationList = F10000010000000000000001 /* Build configuration list for PBXProject "MambaNest" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = D10000010000000000000001;
+			productRefGroup = D10000030000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				E10000010000000000000001 /* MambaNest */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		C30000010000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B20000010000000000000001 /* Assets.xcassets in Resources */,
+				B20000020000000000000001 /* Models in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		C20000010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10000010000000000000001 /* MambaNestApp.swift in Sources */,
+				B10000020000000000000001 /* MambaPackLoader.swift in Sources */,
+				B10000030000000000000001 /* SomaTokenizer.swift in Sources */,
+				B10000040000000000000001 /* MemGPTTape.swift in Sources */,
+				B10000050000000000000001 /* MambaMetalEngine.swift in Sources */,
+				B10000060000000000000001 /* HybridRouterCombiner.swift in Sources */,
+				B10000070000000000000001 /* MambaSessionEngine.swift in Sources */,
+				B100000E0000000000000001 /* MambaModelDownloader.swift in Sources */,
+				B10000080000000000000001 /* PiToolsExecutor.swift in Sources */,
+				B10000090000000000000001 /* ChatModels.swift in Sources */,
+				B100000A0000000000000001 /* ChatViewModel.swift in Sources */,
+				B100000B0000000000000001 /* MessageBubbleView.swift in Sources */,
+				B100000C0000000000000001 /* NestControlSheet.swift in Sources */,
+				B100000D0000000000000001 /* ChatRootView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		F20000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		F20000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		F30000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = MambaNestApp/MambaNestApp.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 769V8J28TB;
+				INFOPLIST_FILE = MambaNestApp/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.francoischaubard.mambanest;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		F30000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = MambaNestApp/MambaNestApp.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 769V8J28TB;
+				INFOPLIST_FILE = MambaNestApp/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.francoischaubard.mambanest;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		F10000010000000000000001 /* Build configuration list for PBXProject "MambaNest" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F20000010000000000000001 /* Debug */,
+				F20000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F10000020000000000000001 /* Build configuration list for PBXNativeTarget "MambaNest" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F30000010000000000000001 /* Debug */,
+				F30000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = E20000010000000000000001 /* Project object */;
+}

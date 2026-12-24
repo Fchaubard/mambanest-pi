@@ -1,65 +1,112 @@
 #!/usr/bin/env bash
-# MambaNest for pi, in one line:   ./mambanest
-#
-# The first run makes a small Python environment next to this file (.venv: mlx, numpy, tiktoken), installs pi into
-# .pi-local/ when pi is missing (needs Node.js), downloads the weights (about 295 MB) and opens pi on the local model.
-# Later runs start in a few seconds.   ./mambanest --help   lists everything.
+# MambaNest on Apple Silicon Mac (Self-Contained Offline Release):
+#   ./setup_and_run.sh                  # one-step offline setup (~3s first run) + interactive pi harness
+#   ./mambanest pi                      # launch pi harness directly (auto-initializes .venv-chat offline if needed)
+#   ./mambanest pi -- -p "2 + 2"        # run a single non-interactive prompt
+#   ./mambanest --k 1                   # run the seed alone
+#   ./mambanest serve                   # start a local OpenAI-compatible server on 127.0.0.1:8080
 set -euo pipefail
-SELF="${BASH_SOURCE[0]}"
-while [ -L "$SELF" ]; do                                   # started through a symbolic link: find the real file
-  LINK="$(readlink "$SELF")"
-  case "$LINK" in /*) SELF="$LINK" ;; *) SELF="$(dirname "$SELF")/$LINK" ;; esac
+
+SOURCE_PATH="${BASH_SOURCE[0]}"
+while [ -L "$SOURCE_PATH" ]; do
+  LINK_DIR="$(cd -P "$(dirname "$SOURCE_PATH")" && pwd)"
+  SOURCE_PATH="$(readlink "$SOURCE_PATH")"
+  [[ "$SOURCE_PATH" != /* ]] && SOURCE_PATH="$LINK_DIR/$SOURCE_PATH"
 done
-HERE="$(cd "$(dirname "$SELF")" && pwd)"
-VENV="${MAMBANEST_VENV:-$HERE/.venv}"
-REQ="$HERE/requirements.txt"
-say() { echo "mambanest: $*" >&2; }
+HERE="$(cd -P "$(dirname "$SOURCE_PATH")" && pwd)"
+CALLER_CWD="${MAMBANEST_CWD:-$PWD}"
 
-# ── the machine ──────────────────────────────────────────────────────────────────────────────────
-if [ "$(uname -s)" != "Darwin" ]; then
-  say "this needs a Mac with Apple Silicon (M1 or later). This machine runs $(uname -s)."; exit 1
-fi
-if [ "$(uname -m)" != "arm64" ]; then
-  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = "1" ]; then
-    say "this terminal runs under Rosetta (as Intel). Open a native terminal, or run: arch -arm64 ./mambanest"; exit 1
-  fi
-  say "this needs a Mac with Apple Silicon (M1 or later). This Mac has an Intel processor."; exit 1
-fi
-OS="$(sw_vers -productVersion 2>/dev/null || echo 0)"
-if [ "${OS%%.*}" -lt 14 ] 2>/dev/null; then
-  say "this needs macOS 14 or later (MLX does). This Mac runs macOS $OS."; exit 1
+if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
+  echo "mambanest: the local runtime uses MLX and requires a Mac with Apple Silicon (arm64)." >&2
+  exit 1
 fi
 
-# ── Python and the three packages ────────────────────────────────────────────────────────────────
-py_ok() { "$1" -c 'import sys; sys.exit(0 if (3, 10) <= sys.version_info[:2] <= (3, 14) else 1)' >/dev/null 2>&1; }
-STAMP="$VENV/.ok"
-if [ ! -x "$VENV/bin/python" ] || [ ! -f "$STAMP" ] || ! cmp -s "$REQ" "$STAMP"; then
-  PY="${MAMBANEST_PYTHON:-}"
-  if [ -n "$PY" ] && ! py_ok "$PY"; then
-    say "MAMBANEST_PYTHON=$PY is not a Python 3.10 to 3.14."; exit 1
+VENV="${MAMBANEST_VENV:-$HERE/.venv-chat}"
+REQ="$HERE/soma_bptt/chat/requirements.txt"
+REQ_SUM="$(shasum "$REQ" | cut -c1-16)"
+
+if [ ! -x "$VENV/bin/python" ] || [ ! -f "$VENV/.ok" ] || [ "$(cat "$VENV/.ok" 2>/dev/null || true)" != "$REQ_SUM" ]; then
+  BUNDLED_PY="$(find "$HERE/runtime/python" -name "python3.12" -type f 2>/dev/null | head -n 1 || true)"
+  if [ -n "$BUNDLED_PY" ] && [ -x "$HERE/runtime/bin/uv" ]; then
+    echo "mambanest: first run, initializing local MLX environment in $VENV (offline, ~3 seconds)..."
+    rm -rf "$VENV"
+    chmod +x "$BUNDLED_PY" "$HERE/runtime/bin/uv" 2>/dev/null || true
+    "$HERE/runtime/bin/uv" venv -q --python "$BUNDLED_PY" "$VENV"
+    "$HERE/runtime/bin/uv" pip install -q --no-index --find-links "$HERE/runtime/wheels" --python "$VENV/bin/python" -r "$REQ"
+    echo "$REQ_SUM" > "$VENV/.ok"
+  else
+    PY="${MAMBANEST_PYTHON:-}"
+    for c in python3.12 python3.13 python3.11 python3.10 python3; do
+      [ -n "$PY" ] && break
+      command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(0 if (3, 10) <= sys.version_info[:2] <= (3, 13) else 1)' 2>/dev/null && PY="$c"
+    done
+    [ -n "$PY" ] || { echo "mambanest: Python 3.10 to 3.13 is required." >&2; exit 1; }
+    echo "mambanest: first run, setting up $VENV..."
+    "$PY" -m venv "$VENV"
+    "$VENV/bin/python" -m pip install -q --upgrade pip
+    "$VENV/bin/python" -m pip install -q -r "$REQ"
+    echo "$REQ_SUM" > "$VENV/.ok"
   fi
-  for c in python3.12 python3.13 python3.11 python3.14 python3.10 python3; do
-    [ -n "$PY" ] && break
-    if command -v "$c" >/dev/null 2>&1 && py_ok "$c"; then PY="$c"; fi
+fi
+
+# Self-contained offline defaults (bundled Python venv, rg/fd, Node, tiktoken cache, local pi CLI, and local ./weights)
+export PATH="$VENV/bin:$HERE/bin:$PATH"
+if [ -d "$HERE/runtime/node/bin" ]; then
+  export PATH="$VENV/bin:$HERE/bin:$HERE/runtime/node/bin:$HERE/runtime/bin:$PATH"
+fi
+if [ -d "$HERE/runtime/tiktoken_cache" ]; then
+  export TIKTOKEN_CACHE_DIR="${TIKTOKEN_CACHE_DIR:-$HERE/runtime/tiktoken_cache}"
+fi
+if [ -d "$HERE/weights/pi-memgpt-4096" ]; then
+  export MAMBANEST_CACHE="${MAMBANEST_CACHE:-$HERE/weights}"
+  export MAMBANEST_SOURCE="${MAMBANEST_SOURCE:-$HERE/weights}"
+  export MAMBANEST_PI_SOURCE="${MAMBANEST_PI_SOURCE:-$HERE/weights}"
+  export MAMBANEST_TSHIRT_SOURCE="${MAMBANEST_TSHIRT_SOURCE:-$HERE/weights/tshirt_seeds_grpo_v7}"
+  export MAMBANEST_OFFLINE="${MAMBANEST_OFFLINE:-1}"
+fi
+export MAMBANEST_LIB="${MAMBANEST_LIB:-pi-memgpt-4096}"
+export MAMBANEST_PRELOAD_MB="${MAMBANEST_PRELOAD_MB:-680}"
+if [ -x "$HERE/.pi-local/node_modules/.bin/pi" ]; then
+  export MAMBANEST_PI="${MAMBANEST_PI:-$HERE/.pi-local/node_modules/.bin/pi}"
+fi
+
+# `./mambanest` with no subcommand (or starting with `--` / `-` other than `-h`/`--help`) opens the full `pi` harness by default!
+ARGS=("$@")
+if [ "${#ARGS[@]}" -eq 0 ]; then
+  ARGS=("pi" "--reroute" "turn")
+elif [[ "${ARGS[0]}" == -* ]] && [ "${ARGS[0]}" != "-h" ] && [ "${ARGS[0]}" != "--help" ]; then
+  ARGS=("pi" "${ARGS[@]}")
+fi
+
+# Default `./mambanest pi` to the Full AA-Exact `pi-memgpt-4096` (`v5_8192_r2`) library + M5 `int4` bodies / `int6` heads (+ fp16 special rows) + `40m` drafter
+if [ "${#ARGS[@]}" -ge 1 ] && [ "${ARGS[0]}" = "pi" ]; then
+  export MAMBANEST_QUANT="${MAMBANEST_QUANT:-int4}"
+  export MAMBANEST_SPEC_DRAFTER="${MAMBANEST_SPEC_DRAFTER:-40m}"
+  HAS_LIB=0
+  HAS_REROUTE=0
+  for arg in "${ARGS[@]}"; do
+    if [ "$arg" = "--" ]; then
+      break
+    fi
+    if [ "$arg" = "--lib" ] || [[ "$arg" == --lib=* ]]; then
+      HAS_LIB=1
+    fi
+    if [ "$arg" = "--reroute" ] || [[ "$arg" == --reroute=* ]]; then
+      HAS_REROUTE=1
+    fi
   done
-  if [ -z "$PY" ]; then
-    FOUND="$(python3 --version 2>/dev/null || echo "no python3")"
-    say "Python 3.10 to 3.14 is needed and was not found (this machine has: $FOUND)."
-    say "Install one, for example: brew install python@3.12   (or from https://www.python.org/downloads/)"
-    say "Then run ./mambanest again. To name a Python yourself: MAMBANEST_PYTHON=/path/to/python3 ./mambanest"
-    exit 1
+  EXTRA_PI_FLAGS=()
+  [ "$HAS_LIB" -eq 0 ] && EXTRA_PI_FLAGS+=("--lib" "pi-memgpt-4096")
+  [ "$HAS_REROUTE" -eq 0 ] && EXTRA_PI_FLAGS+=("--reroute" "turn")
+  if [ "${#EXTRA_PI_FLAGS[@]}" -gt 0 ]; then
+    ARGS=("pi" "${EXTRA_PI_FLAGS[@]}" "${ARGS[@]:1}")
   fi
-  say "first run: making $VENV with $("$PY" --version 2>&1) and installing mlx, numpy and tiktoken (about 300 MB, about a minute)"
-  if ! "$PY" -m venv "$VENV"; then
-    say "could not make the Python environment in $VENV (is the folder writable? is the disk full?)"; exit 1
-  fi
-  if ! "$VENV/bin/python" -m pip install -q --disable-pip-version-check -r "$REQ"; then
-    say "installing the Python packages failed. Check the network connection and run ./mambanest again."; exit 1
-  fi
-  cp "$REQ" "$STAMP"
 fi
 
-# The folder this was started in: pi's tools (read, bash, edit, write) work there, not in this repository.
-export MAMBANEST_CWD="${MAMBANEST_CWD:-$PWD}"
+if [ "$CALLER_CWD" = "$HERE" ] && [ -z "${MAMBANEST_CWD:-}" ]; then
+  mkdir -p "$HERE/workspace"
+  CALLER_CWD="$HERE/workspace"
+fi
+export MAMBANEST_CWD="$CALLER_CWD"
 cd "$HERE"
-exec "$VENV/bin/python" -m mambanest_pi "$@"
+exec "$VENV/bin/python" -m soma_bptt.chat "${ARGS[@]}"

@@ -1,0 +1,386 @@
+{
+  "machine": {
+    "timestamp_utc": "2026-12-23T18:55:43Z",
+    "bundle_root": "/Users/francoischaubard/Downloads/MambaNest-Mac-Prof",
+    "os": "macOS-26.0-arm64-arm-64bit",
+    "hw_model": "Mac17,2",
+    "cpu_brand": "Apple M5",
+    "ram_gb": 16.0,
+    "mlx_version": "0.32.4",
+    "mlx_metal_gpu_arch_env": "<unset>",
+    "python_version": "3.12.16",
+    "metal_device": {
+      "device_name": "Apple M5",
+      "max_recommended_working_set_size": 12713115648,
+      "memory_size": 17179869184,
+      "architecture": "applegpu_g17g"
+    }
+  },
+  "baseline_verification": {
+    "exact_greedy_matches": "5/5",
+    "max_nll_abs_diff": 0.0,
+    "tier1_or_tier3_lossless_pass": true,
+    "tier2_quant_nll_gate_pass": true,
+    "details": [
+      {
+        "id": "p1_code_quicksort",
+        "exact_greedy_match": true,
+        "first_mismatch_idx": null,
+        "baseline_tok_s": 52.74,
+        "current_tok_s": 118.35,
+        "speedup_x": 2.244,
+        "nll_abs_diff": 0.0
+      },
+      {
+        "id": "p2_3head_recall_and_math_slots",
+        "exact_greedy_match": true,
+        "first_mismatch_idx": null,
+        "baseline_tok_s": 50.53,
+        "current_tok_s": 62.2,
+        "speedup_x": 1.231,
+        "nll_abs_diff": 0.0
+      },
+      {
+        "id": "p3_tool_call_math",
+        "exact_greedy_match": true,
+        "first_mismatch_idx": null,
+        "baseline_tok_s": 56.67,
+        "current_tok_s": 108.74,
+        "speedup_x": 1.919,
+        "nll_abs_diff": 0.0
+      },
+      {
+        "id": "p4_post_tool_sparse_cache",
+        "exact_greedy_match": true,
+        "first_mismatch_idx": null,
+        "baseline_tok_s": 50.46,
+        "current_tok_s": 129.98,
+        "speedup_x": 2.576,
+        "nll_abs_diff": 0.0
+      },
+      {
+        "id": "p5_prose_explanation",
+        "exact_greedy_match": true,
+        "first_mismatch_idx": null,
+        "baseline_tok_s": 49.52,
+        "current_tok_s": 58.1,
+        "speedup_x": 1.173,
+        "nll_abs_diff": 0.0
+      }
+    ]
+  },
+  "bench": {
+    "profiles_800m_k4": [
+      {
+        "id": "p1_code_quicksort",
+        "members": [
+          "seed",
+          "0.89t",
+          "0.273",
+          "pi81m-v2r11-python-algorithms"
+        ],
+        "n_tokens": 128,
+        "feed_ms": 65.72,
+        "ttft_ms": 40.88,
+        "steady_tok_s": 125.72,
+        "steady_ms_per_tok": 7.95,
+        "e2e_tok_s": 121.78,
+        "text_preview": "```python\ndef merge_intervals(intervals):\n    \"\"\"\n    Merge a list of [start, end] intervals.\n    Returns a new list of merged intervals sorted by start.\n    \"\"\"\n    if not intervals:\n        return ["
+      },
+      {
+        "id": "p2_3head_recall_and_math_slots",
+        "members": [
+          "seed",
+          "pi81m-v2r11-liveweb-grounding",
+          "pi81m-v2r11-human-chat-math",
+          "pi81m-v2r11-memgpt-persona-recall"
+        ],
+        "n_tokens": 65,
+        "feed_ms": 101.5,
+        "ttft_ms": 39.73,
+        "steady_tok_s": 77.5,
+        "steady_ms_per_tok": 12.9,
+        "e2e_tok_s": 75.1,
+        "text_preview": "1. Identify the 4 quarterly milestones you want to allocate funds for.  \n2. List the amounts and deadlines for each milestone.  \n3. Assign a budget amount to each milestone based on its importance and"
+      },
+      {
+        "id": "p3_tool_call_math",
+        "members": [
+          "seed",
+          "pi81m-v2r11-human-chat-math",
+          "pi80m-t1c-c0-89",
+          "pi81m-v2r11-liveweb-grounding"
+        ],
+        "n_tokens": 44,
+        "feed_ms": 86.95,
+        "ttft_ms": 40.22,
+        "steady_tok_s": 130.89,
+        "steady_ms_per_tok": 7.64,
+        "e2e_tok_s": 119.32,
+        "text_preview": "{\"name\": \"bash\", \"arguments\": {\"command\": \"python3 -c \\\"import math; print(f'{math.tanh(1.75) * 4321:.6f}')\\\"\"}}"
+      },
+      {
+        "id": "p4_post_tool_sparse_cache",
+        "members": [
+          "seed",
+          "pi81m-v2r11-python-algorithms",
+          "pi81m-v2r11-memgpt-persona-recall",
+          "0.48"
+        ],
+        "n_tokens": 20,
+        "feed_ms": 109.67,
+        "ttft_ms": 34.09,
+        "steady_tok_s": 155.7,
+        "steady_ms_per_tok": 6.42,
+        "e2e_tok_s": 128.11,
+        "text_preview": "The hyperbolic tangent of 1.2 is approximately 0.83365461."
+      },
+      {
+        "id": "p5_prose_explanation",
+        "members": [
+          "seed",
+          "pi81m-memgpt-rounds",
+          "pi81m-v2r11-memgpt-persona-recall",
+          "pi81m-v2r11-python-algorithms"
+        ],
+        "n_tokens": 82,
+        "feed_ms": 73.27,
+        "ttft_ms": 68.01,
+        "steady_tok_s": 68.12,
+        "steady_ms_per_tok": 14.68,
+        "e2e_tok_s": 65.23,
+        "text_preview": "State-space models decode in O(1) memory per step because they use a single linear transformation to compute the hidden state, which is linear in the input size. This linearity is achieved by using a "
+      }
+    ],
+    "reroute_recompile_audit": {
+      "panels_tested": 6,
+      "per_switch_ttft_ms": [
+        39.4,
+        51.29,
+        52.62,
+        50.46,
+        45.59,
+        43.75
+      ],
+      "median_switch_ttft_ms": 48.03,
+      "dual_fns_before": 4,
+      "dual_fns_after": 4,
+      "dual_fns_growth": 0,
+      "metal_mem_before_mb": {
+        "active_mb": 6181.87,
+        "peak_mb": 6789.58,
+        "cache_mb": 256.91
+      },
+      "metal_mem_after_mb": {
+        "active_mb": 6366.28,
+        "peak_mb": 6789.58,
+        "cache_mb": 256.04
+      }
+    },
+    "window_boundary_pass": true,
+    "window_boundary_error": "",
+    "seed_k_matrix": [
+      {
+        "seed_size": "800m",
+        "k": 4,
+        "steady_tok_s": 121.19,
+        "ms_per_tok": 8.25,
+        "ttft_ms": 50.04,
+        "active_mem_mb": 9762.93
+      },
+      {
+        "seed_size": "800m",
+        "k": 1,
+        "steady_tok_s": 202.22,
+        "ms_per_tok": 4.94,
+        "ttft_ms": 25.9,
+        "active_mem_mb": 9435.59
+      },
+      {
+        "seed_size": "400m",
+        "k": 4,
+        "steady_tok_s": 107.5,
+        "ms_per_tok": 9.3,
+        "ttft_ms": 38.17,
+        "active_mem_mb": 11950.08
+      },
+      {
+        "seed_size": "400m",
+        "k": 1,
+        "steady_tok_s": 184.54,
+        "ms_per_tok": 5.42,
+        "ttft_ms": 27.35,
+        "active_mem_mb": 14213.03
+      },
+      {
+        "seed_size": "80m",
+        "k": 4,
+        "steady_tok_s": 205.15,
+        "ms_per_tok": 4.87,
+        "ttft_ms": 3.03,
+        "active_mem_mb": 10333.47
+      },
+      {
+        "seed_size": "80m",
+        "k": 1,
+        "steady_tok_s": 294.15,
+        "ms_per_tok": 3.4,
+        "ttft_ms": 2.57,
+        "active_mem_mb": 10983.01
+      }
+    ]
+  },
+  "drafter_ablation": {
+    "target_single_ms_per_tok": 14.37,
+    "drafters": [
+      {
+        "drafter": "8m_k1",
+        "draft_tok_s": 690.69,
+        "draft_ms_per_tok": 1.45,
+        "top1_agreement_alpha": 0.7608,
+        "per_case_agreement": {
+          "p1_code_quicksort": 0.825,
+          "p2_3head_recall_and_math_slots": 0.5538,
+          "p3_tool_call_math": 0.9318,
+          "p4_post_tool_sparse_cache": 0.8
+        },
+        "expected_tokens_gamma5": 3.37,
+        "projected_spec_tok_s_gamma5": 133.7
+      },
+      {
+        "drafter": "40m_k1",
+        "draft_tok_s": 376.66,
+        "draft_ms_per_tok": 2.65,
+        "top1_agreement_alpha": 0.8373,
+        "per_case_agreement": {
+          "p1_code_quicksort": 0.975,
+          "p2_3head_recall_and_math_slots": 0.6154,
+          "p3_tool_call_math": 0.9318,
+          "p4_post_tool_sparse_cache": 0.8
+        },
+        "expected_tokens_gamma5": 4.03,
+        "projected_spec_tok_s_gamma5": 129.1
+      },
+      {
+        "drafter": "80m_k1",
+        "draft_tok_s": 354.02,
+        "draft_ms_per_tok": 2.82,
+        "top1_agreement_alpha": 0.89,
+        "per_case_agreement": {
+          "p1_code_quicksort": 0.9875,
+          "p2_3head_recall_and_math_slots": 0.7385,
+          "p3_tool_call_math": 0.9318,
+          "p4_post_tool_sparse_cache": 0.9
+        },
+        "expected_tokens_gamma5": 4.57,
+        "projected_spec_tok_s_gamma5": 142.6
+      },
+      {
+        "drafter": "80m_k4",
+        "draft_tok_s": 163.53,
+        "draft_ms_per_tok": 6.12,
+        "top1_agreement_alpha": 0.7512,
+        "per_case_agreement": {
+          "p1_code_quicksort": 0.675,
+          "p2_3head_recall_and_math_slots": 0.7231,
+          "p3_tool_call_math": 0.9545,
+          "p4_post_tool_sparse_cache": 0.7
+        },
+        "expected_tokens_gamma5": 3.3,
+        "projected_spec_tok_s_gamma5": 74.5
+      }
+    ]
+  },
+  "e2e": {
+    "passed": 16,
+    "total": 17,
+    "all_passed": false,
+    "checks": [
+      {
+        "check": "01_greeting_no_tool",
+        "pass": true,
+        "detail": "ans='Hey! What\u2019s on your mind?'"
+      },
+      {
+        "check": "02_assistant_name_pi",
+        "pass": true,
+        "detail": "ans=\"I'm pi. What can I help you with today?\""
+      },
+      {
+        "check": "03_set_user_name",
+        "pass": true,
+        "detail": "ans='Nice to meet you, Francois! What can I help you with today?'"
+      },
+      {
+        "check": "04_immediate_name_recall",
+        "pass": true,
+        "detail": "ans='Your name is Francois.'"
+      },
+      {
+        "check": "05_tanh_8digit_float_copy",
+        "pass": true,
+        "detail": "tools=1 ans='The computed value of\\u202ftanh(1.2) is\\u202f0.83365461, which rounds to\\u202f0.83365461 when rounded to eight decimal places.'"
+      },
+      {
+        "check": "06_caret_power_2_pow_10",
+        "pass": true,
+        "detail": "ans='The value of\\u202f2\\u202fto the power of\\u202f10 is\\u202f1024.'"
+      },
+      {
+        "check": "07_mult_34_89",
+        "pass": true,
+        "detail": "ans='34 * 89 = 3026.'"
+      },
+      {
+        "check": "08_python_sort_function_exec",
+        "pass": false,
+        "detail": "ans_head='```python\\ndef sort_list(numbers):\\n    \"\"\"\\n    Return a new list containing the elements of'"
+      },
+      {
+        "check": "09_strawberry_count_3",
+        "pass": true,
+        "detail": "tc=[{'index': 0, 'id': 'call_a109c08b02bb4b05', 'type': 'function', 'function': {'name': 'bash', 'arguments': '{\"command\": \"python3 -c \\\\\"print(\\'strawberry\\'.lower().count(\\'r\\'))\\\\\"\"}'}}] ans=\"There are 3 r's in strawberry.\""
+      },
+      {
+        "check": "10_long_range_name_recall",
+        "pass": true,
+        "detail": "ans='Your name is Francois.'"
+      },
+      {
+        "check": "11_negative_tape_history_search",
+        "pass": true,
+        "detail": "ans=\"No, you haven't asked about Sydney Sweeney.\""
+      },
+      {
+        "check": "12_web_bio_sydney_sweeney",
+        "pass": true,
+        "detail": "ans='Sydney Sweeney is an American actress and film producer. She was born on September\\u202f12\\u202f1997 in Spokane, Washington, U.S.'"
+      },
+      {
+        "check": "13_positive_tape_history_search",
+        "pass": true,
+        "detail": "ans='Yes, in message #11 you asked \"did I ask about Sydney Sweeney?\"'"
+      },
+      {
+        "check": "14_first_questions_tape_recall",
+        "pass": true,
+        "detail": "ans='The first 5 messages you sent were: (1) \"hi\", (2) \"what\\'s your name\", (3) \"i am francois\", (4) \"what is my name\", (5) \"what is tanh(1.2)\"'"
+      },
+      {
+        "check": "15_bill_of_rights_all_10",
+        "pass": true,
+        "detail": "len=798 head='The 10 amendments to the United States Constitution are:\\n\\n1. First Amendment: Freedom of r'"
+      },
+      {
+        "check": "16_macos_largest_file_no_gnu_printf",
+        "pass": true,
+        "detail": "tc=[{'index': 0, 'id': 'call_a172b74652bb445d', 'type': 'function', 'function': {'name': 'bash', 'arguments': '{\"command\": \"python3 -c \\'import os,subprocess; ps=subprocess.run([\\\\\"mdfind\\\\\",\\\\\"kMDItemFSSize > 50000000\\\\\"],capture_output=Tr"
+      },
+      {
+        "check": "17_footer_tok_s_first",
+        "pass": true,
+        "detail": "line='MambaNest \u00b7 78 tok/s \u00b7 800m + 3 experts (k=4, seed 0.68) \u00b7 4.2 GB RAM \u00b7 tape 5/6 \u00b7 tools on (3) \u00b7 534 tok'"
+      }
+    ]
+  }
+}

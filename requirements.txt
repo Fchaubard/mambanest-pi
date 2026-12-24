@@ -1,4 +1,7 @@
-# Everything the runtime needs. No PyTorch.
+# The local chat on a Mac (./mambanest). Nothing else is needed: no PyTorch, no boto3.
 mlx==0.32.4
 numpy>=1.26
 tiktoken>=0.7
+safetensors>=0.4   # the combiner's weights (chat/combiner.py)
+
+pytest
