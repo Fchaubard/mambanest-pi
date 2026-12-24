@@ -30,13 +30,16 @@ cd ios
 
 ## 2. Run on a Physical iPhone or Simulator
 
-### Physical iPhone (One-Command USB Install)
-1. Plug your iPhone into your Mac via USB-C and unlock the screen (tap **Trust** if prompted).
+### Physical iPhone (One-Command USB Install — Works With Any Free or Paid Apple ID)
+1. Sign into Xcode once with your Apple ID (*Xcode → Settings → Accounts*), enable **Developer Mode** on your iPhone (*Settings → Privacy & Security → Developer Mode*), plug in via a data-capable USB-C cable, and unlock the screen (click **Allow** on Mac and **Trust** on iPhone if prompted).
 2. Run:
    ```bash
    cd ios
-   ./run_on_iphone.sh
+   ./run_on_iphone.sh            # Fast 2 MB install -> streams 1.43 GB .mbn weights over Wi-Fi on first launch
+   # OR:
+   ./run_on_iphone.sh --bundle   # Pre-bundles the 1.43 GB .mbn Metal pack inside the .app for instant offline boot
    ```
+   `run_on_iphone.sh` automatically detects your local Apple Development `TEAM_ID` from Keychain and namespaces the bundle identifier (`com.mambanest.app.<team_id>`) so external contributors never have to manually edit `Signing & Capabilities` (requires zero paid Apple Developer entitlements because steady footprint is `~1.38 GB`).
 
 ### iOS Simulator
 ```bash
