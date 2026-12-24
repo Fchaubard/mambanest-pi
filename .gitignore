@@ -1,16 +1,16 @@
 __pycache__/
 *.py[cod]
-.venv/
-.venv-chat/
-.pi-local/
+/.venv/
+/.venv-chat/
+/.pi-local/
 .pytest_cache/
-runtime/
-bin/
-weights/
-workspace/
-release_staging/
+/runtime/
+/bin/
+/weights/
+/workspace/
+/release_staging/
 .mambanest_weights_*
-mambanest.toml
+/mambanest.toml
 *.safetensors
 *.mbn
 *.npz
@@ -20,10 +20,10 @@ mambanest.toml
 .DS_Store
 
 # iOS / Xcode build & weight artifacts
-ios/MambaNestApp/Resources/Models/*
-!ios/MambaNestApp/Resources/Models/.gitkeep
-ios/DerivedData/
-ios/build/
+/ios/MambaNestApp/Resources/Models/*
+!/ios/MambaNestApp/Resources/Models/.gitkeep
+/ios/DerivedData/
+/ios/build/
 *.xcuserdata
 xcuserdata/
 *.ipa

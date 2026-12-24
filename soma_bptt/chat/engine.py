@@ -633,12 +633,13 @@ class Engine:
         # Note: multiplicative penalty on log(p) near 0 (`p ~ 0.995`) is ~0 nats, so additive suppression on consecutive repeats is essential.
         pad_mx = mx.array(self.pad_id, dtype=mx.int32)
         r1, r2, r3, r4, r5 = recent[-1], recent[-2], recent[-3], recent[-4], recent[-5]
+        r6, r7, r8 = recent[-6], recent[-7], recent[-8]
         rep1_hi = mx.where(r3 == r4, mx.array(1e9, dtype=F32), mx.array(64.0, dtype=F32))
         rep1_pen = mx.where((r1 != pad_mx) & (r1 == r2), mx.where(r2 == r3, rep1_hi, mx.array(6.5, dtype=F32)), mx.array(0.0, dtype=F32))
         lm = lm.at[r1].add(-rep1_pen)
         rep2_pen = mx.where((r2 != pad_mx) & (r1 != pad_mx) & (r3 == r1) & (r2 != r1), mx.where(r4 == r2, mx.array(64.0, dtype=F32), mx.array(5.5, dtype=F32)), mx.array(0.0, dtype=F32))
         lm = lm.at[r2].add(-rep2_pen)
-        rep3_pen = mx.where((r3 != pad_mx) & (r4 == r1) & (r5 == r2) & (r3 != r1), mx.array(5.5, dtype=F32), mx.array(0.0, dtype=F32))
+        rep3_pen = mx.where((r3 != pad_mx) & (r4 == r1) & (r5 == r2) & (r3 != r1) & (r6 == r3) & (r7 == r4) & (r8 == r5), mx.array(12.0, dtype=F32), mx.array(0.0, dtype=F32))
         lm = lm.at[r3].add(-rep3_pen)
         if s.call_greedy:
             greedy_call_tok = mx.argmax(lm).astype(mx.int32)
@@ -698,12 +699,13 @@ class Engine:
             lm = lm - fp_pen * counts - pp_pen * (counts > 0).astype(F32)
         pad_mx = mx.array(self.pad_id, dtype=mx.int32)
         r1, r2, r3, r4, r5 = recent_body[-1], recent_body[-2], recent_body[-3], recent_body[-4], recent_body[-5]
+        r6, r7, r8 = recent_body[-6], recent_body[-7], recent_body[-8]
         rep1_hi = mx.where(r3 == r4, mx.array(1e9, dtype=F32), mx.array(64.0, dtype=F32))
         rep1_pen = mx.where((r1 != pad_mx) & (r1 == r2), mx.where(r2 == r3, rep1_hi, mx.array(6.5, dtype=F32)), mx.array(0.0, dtype=F32))
         lm = lm.at[r1].add(-rep1_pen)
         rep2_pen = mx.where((r2 != pad_mx) & (r1 != pad_mx) & (r3 == r1) & (r2 != r1), mx.where(r4 == r2, mx.array(64.0, dtype=F32), mx.array(5.5, dtype=F32)), mx.array(0.0, dtype=F32))
         lm = lm.at[r2].add(-rep2_pen)
-        rep3_pen = mx.where((r3 != pad_mx) & (r4 == r1) & (r5 == r2) & (r3 != r1), mx.array(5.5, dtype=F32), mx.array(0.0, dtype=F32))
+        rep3_pen = mx.where((r3 != pad_mx) & (r4 == r1) & (r5 == r2) & (r3 != r1) & (r6 == r3) & (r7 == r4) & (r8 == r5), mx.array(12.0, dtype=F32), mx.array(0.0, dtype=F32))
         lm = lm.at[r3].add(-rep3_pen)
 
         greedy_tok = mx.argmax(lm).astype(mx.int32)
