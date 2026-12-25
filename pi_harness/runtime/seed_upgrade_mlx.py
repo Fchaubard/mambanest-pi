@@ -49,6 +49,13 @@ TSHIRT_LEGACY_SUBDIR = "tshirt_seeds_grpo_v7"
 TSHIRT_FALLBACK_SUBDIRS = ("tshirt_seeds_grpo_v10", "tshirt_seeds_sft_v10", "tshirt_seeds_grpo_v9", "tshirt_seeds_grpo_v7", "tshirt_seeds_grpo_v5_r4", "tshirt_seeds_grpo_v5_r3", "tshirt_seeds_grpo_v3", "tshirt_seeds_sft")
 DUAL_WIDTH_GATE_FILE = "dual_width_gate_mlp64.safetensors"
 GATE_TRAINED_SIZES = frozenset({"40m", "400m", "800m", "4b"})
+V10_GATE_BOUNDS = {
+    # Capacity-proportional priors S / (S + 3 * 81M): (prior_w, floor_w, conf_floor_w, ceil_w)
+    "40m": (0.15, 0.08, 0.14, 0.25),
+    "400m": (0.62, 0.45, 0.76, 0.93),
+    "800m": (0.74, 0.55, 0.86, 0.96),
+    "4b": (0.88, 0.75, 0.95, 0.985),
+}
 GATE_SEED_PRIORS = {
     "40m": 0.35,
     "400m": 0.58,
@@ -726,6 +733,66 @@ def fuse_experts_only_mx(
     return (b_exp[:, None] * za).sum(axis=0), b_exp
 
 
+def fuse_experts_batch_mx(
+    combiner: Optional[HiddenCombinerMLX],
+    weights_mode: str,
+    h_exp_kTd: mx.array,
+    exp_align_slots: Optional[dict],
+    logw_exp: mx.array,
+) -> mx.array:
+    """Vectorized batched equivalent of `fuse_experts_only_mx`: `(k_exp, T, 1024) -> (T, 1024)` float32."""
+    hf = h_exp_kTd.astype(mx.float32)  # (K, T, D)
+    if isinstance(combiner, HiddenCombinerMLX) and exp_align_slots is not None:
+        za = hf * exp_align_slots["scale"][:, None, :] + exp_align_slots["bias"][:, None, :]
+    else:
+        za = hf
+    k_exp = int(za.shape[0])
+    if k_exp == 1:
+        return za[0]
+    # Transpose to (T, K, D) for batched combiner matmuls
+    za_tkd = mx.swapaxes(za, 0, 1)
+    T_len = int(za_tkd.shape[0])
+    if isinstance(combiner, HiddenCombinerMLX) and weights_mode == "combiner" and combiner.arch in ("set_mlp", "mlp"):
+        w = combiner.mx_weights()
+        if combiner.arch == "set_mlp":
+            p0 = (za_tkd * mx.array(1.0 / 32.0, dtype=mx.float32)) @ w["in_proj.weight"].T + w["in_proj.bias"]
+            p = p0 * mx.sigmoid(p0)
+            ctx = mx.mean(p, axis=1, keepdims=True)
+            q = ctx @ w["q_proj.weight"].T + w["q_proj.bias"]
+            k_proj = p @ w["k_proj.weight"].T + w["k_proj.bias"]
+            qk = mx.sum(q * k_proj, axis=-1) * mx.array(1.0 / math.sqrt(float(combiner.width)), dtype=mx.float32)
+            cat = mx.concatenate([p, p - mx.broadcast_to(ctx, p.shape)], axis=-1)
+            hs0 = cat @ w["h_proj.weight"].T + w["h_proj.bias"]
+            lwf = logw_exp.astype(mx.float32)
+            lw = mx.broadcast_to((lwf - mx.logsumexp(lwf, axis=0))[None, :], (T_len, k_exp))
+            if "geom_proj.weight" in w:
+                sq = za_tkd * za_tkd
+                rms = mx.sqrt(mx.mean(sq, axis=-1) + mx.array(1e-6, dtype=mx.float32)) * mx.array(1.0 / 8.0, dtype=mx.float32)
+                u = za_tkd * mx.rsqrt(mx.sum(sq, axis=-1, keepdims=True) + mx.array(1e-6, dtype=mx.float32))
+                u_mean = mx.mean(u, axis=1, keepdims=True)
+                u_anchor = u_mean * mx.rsqrt(mx.sum(u_mean * u_mean, axis=-1, keepdims=True) + mx.array(1e-6, dtype=mx.float32))
+                cos_anchor = mx.sum(u * u_anchor, axis=-1)
+                cos_panel = mx.sum(u * u_mean, axis=-1)
+                is_seed = mx.zeros((T_len, k_exp), dtype=mx.float32)
+                g = mx.stack([rms, cos_anchor, cos_panel, is_seed, lw], axis=-1)
+                hs0 = hs0 + (g @ w["geom_proj.weight"].T + w["geom_proj.bias"])
+            hs = hs0 * mx.sigmoid(hs0)
+            delta = (hs @ w["out_proj.weight"].T + w["out_proj.bias"])[..., 0] + qk
+            scores = delta + w["prior_eta"].reshape(()) * lw
+            b_exp = mx.softmax(scores, axis=-1)
+            return mx.sum(b_exp[:, :, None] * za_tkd, axis=1)
+        z0 = (za_tkd * mx.array(1.0 / 32.0, dtype=mx.float32)) @ w["net.0.weight"].T + w["net.0.bias"]
+        u = z0 * mx.sigmoid(z0)
+        scores = (u @ w["net.2.weight"].T + w["net.2.bias"])[..., 0]
+        b_exp = mx.softmax(scores, axis=-1)
+        return mx.sum(b_exp[:, :, None] * za_tkd, axis=1)
+    if weights_mode == "equal":
+        b_exp = mx.full((1, k_exp, 1), 1.0 / float(k_exp), dtype=mx.float32)
+    else:
+        b_exp = mx.softmax(logw_exp.astype(mx.float32), axis=0)[None, :, None]
+    return mx.sum(b_exp * za_tkd, axis=1)
+
+
 def dual_width_seed_engine(base=None):
     """Return `DualWidthSeedEngine` wrapping `HiddenEngine(E.Engine)` with live `/seed_size 8m|40m|80m|400m|800m|4b`."""
     HiddenBase = base if base is not None else hidden_engine(E.Engine)
@@ -1139,23 +1206,39 @@ def dual_width_seed_engine(base=None):
                 and len(self.members) > 1
             )
 
-        def _gate_floor_w(self) -> float:
+        def _is_v10_clean_seed(self) -> bool:
+            return bool((self._big_meta or {}).get("v10_post_trained", False))
+
+        def _clean_gate_enabled(self) -> bool:
+            env_cg = os.environ.get("MAMBANEST_CLEAN_V7_GATE", "").strip()
+            if env_cg == "0":
+                return False
+            if env_cg == "1":
+                return True
+            return bool((self._big_meta or {}).get("v7_clean_gate", False)) or self._is_v10_clean_seed()
+
+        def _gate_floor_w(self, after_tool_res: Optional[int] = None, is_recipe: Optional[bool] = None) -> float:
             top_exp = self.members[1] if len(self.members) > 1 else ""
             if self.seed_size == "40m":
                 if top_exp in ("pi81m-v2r11-liveweb-grounding", "pi81m-v2r11-workspace-refactor"):
                     return 0.06
                 return 0.08
-            if self._is_after_tool_result() == 0:
-                if top_exp == "pi81m-v2r11-memgpt-persona-recall":
-                    return 0.20
-                if top_exp == "pi81m-v2r11-human-chat-math" and self._is_recipe_turn():
-                    return 0.16
-            if bool((self._big_meta or {}).get("v10_post_trained", False)):
+            if self._is_v10_clean_seed():
                 env_v10_fl = os.environ.get("MAMBANEST_V10_SEED_FLOOR", "").strip()
                 if env_v10_fl:
                     return float(env_v10_fl)
+                if self.seed_size in V10_GATE_BOUNDS:
+                    return float(V10_GATE_BOUNDS[self.seed_size][1])
                 if self._manifest_seed_floor > 0.0:
                     return float(self._manifest_seed_floor)
+                return 0.45
+            atr = self._is_after_tool_result() if after_tool_res is None else int(after_tool_res)
+            if atr == 0:
+                if top_exp == "pi81m-v2r11-memgpt-persona-recall":
+                    return 0.20
+                rec_flag = self._is_recipe_turn() if is_recipe is None else bool(is_recipe)
+                if top_exp == "pi81m-v2r11-human-chat-math" and rec_flag:
+                    return 0.16
             if self.seed_size == "400m":
                 return 0.62
             if self.seed_size == "800m":
@@ -1164,25 +1247,32 @@ def dual_width_seed_engine(base=None):
                 return 0.80
             return 0.22
 
-        def _gate_conf_floor_w(self) -> float:
+        def _gate_conf_floor_w(self, after_tool_res: Optional[int] = None, is_recipe: Optional[bool] = None) -> float:
             """Higher seed floor whenever `H_seed < H_exp` (the big seed is more confident than the 3 routed 81M experts)."""
             top_exp = self.members[1] if len(self.members) > 1 else ""
             if self.seed_size == "40m":
-                return self._gate_floor_w()
-            if self._is_after_tool_result() == 0:
-                if top_exp == "pi81m-v2r11-memgpt-persona-recall":
-                    return 0.32
-                if top_exp == "pi81m-v2r11-human-chat-math" and self._is_recipe_turn():
-                    return 0.28
+                return self._gate_floor_w(after_tool_res=after_tool_res, is_recipe=is_recipe)
+            if self._is_v10_clean_seed() and self.seed_size in V10_GATE_BOUNDS:
+                return float(max(self._gate_floor_w(after_tool_res=after_tool_res, is_recipe=is_recipe), V10_GATE_BOUNDS[self.seed_size][2]))
+            if not self._is_v10_clean_seed():
+                atr = self._is_after_tool_result() if after_tool_res is None else int(after_tool_res)
+                if atr == 0:
+                    if top_exp == "pi81m-v2r11-memgpt-persona-recall":
+                        return 0.32
+                    rec_flag = self._is_recipe_turn() if is_recipe is None else bool(is_recipe)
+                    if top_exp == "pi81m-v2r11-human-chat-math" and rec_flag:
+                        return 0.28
             if self.seed_size == "400m":
                 return 0.75
             if self.seed_size == "800m":
                 return 0.86
             if self.seed_size == "4b":
                 return 0.90
-            return self._gate_floor_w()
+            return self._gate_floor_w(after_tool_res=after_tool_res, is_recipe=is_recipe)
 
         def _gate_ceil_w(self) -> float:
+            if self._is_v10_clean_seed() and self.seed_size in V10_GATE_BOUNDS:
+                return float(V10_GATE_BOUNDS[self.seed_size][3])
             if self.seed_size == "40m":
                 return 0.22
             if self.seed_size == "800m":
@@ -1191,14 +1281,22 @@ def dual_width_seed_engine(base=None):
                 return 0.96
             return 0.92
 
-        def _gate_logit_prior(self) -> float:
+        def _gate_logit_prior(self, after_tool_res: Optional[int] = None, is_recipe: Optional[bool] = None) -> float:
             top_exp = self.members[1] if len(self.members) > 1 else ""
             if self.seed_size == "40m":
                 wp = float(np.clip(self.active_seed_weight(), 0.06, 0.20))
-            elif self._is_after_tool_result() == 0 and top_exp == "pi81m-v2r11-memgpt-persona-recall":
-                wp = 0.28
-            elif self._is_after_tool_result() == 0 and top_exp == "pi81m-v2r11-human-chat-math" and self._is_recipe_turn():
-                wp = 0.26
+            elif self._is_v10_clean_seed() and self.seed_size in V10_GATE_BOUNDS:
+                wp = float(np.clip(V10_GATE_BOUNDS[self.seed_size][0], 0.05, 0.98))
+            elif not self._is_v10_clean_seed():
+                atr = self._is_after_tool_result() if after_tool_res is None else int(after_tool_res)
+                rec_flag = self._is_recipe_turn() if is_recipe is None else bool(is_recipe) if atr == 0 else False
+                if atr == 0 and top_exp == "pi81m-v2r11-memgpt-persona-recall":
+                    wp = 0.28
+                elif atr == 0 and top_exp == "pi81m-v2r11-human-chat-math" and rec_flag:
+                    wp = 0.26
+                else:
+                    wp = float(GATE_SEED_PRIORS.get(self.seed_size, self.active_seed_weight()))
+                    wp = float(np.clip(wp, 0.05, 0.95))
             else:
                 wp = float(GATE_SEED_PRIORS.get(self.seed_size, self.active_seed_weight()))
                 wp = float(np.clip(wp, 0.05, 0.95))
@@ -1551,22 +1649,10 @@ def dual_width_seed_engine(base=None):
             use_gate = self._use_dual_gate()
             top_exp = self.members[1] if len(self.members) > 1 else ""
             if use_gate:
-                if self.seed_size == "40m":
-                    gate_fl = 0.06 if top_exp in ("pi81m-v2r11-liveweb-grounding", "pi81m-v2r11-workspace-refactor") else 0.08
-                    gate_cfl = gate_fl
-                    gate_cl = 0.22
-                    wp = float(np.clip(w_s, 0.06, 0.20))
-                else:
-                    if after_tool_res == 0 and top_exp == "pi81m-v2r11-memgpt-persona-recall":
-                        gate_fl, gate_cfl, wp = 0.20, 0.32, 0.28
-                    elif after_tool_res == 0 and top_exp == "pi81m-v2r11-human-chat-math" and is_recipe:
-                        gate_fl, gate_cfl, wp = 0.16, 0.28, 0.26
-                    else:
-                        gate_fl = 0.62 if self.seed_size == "400m" else (0.76 if self.seed_size == "800m" else (0.80 if self.seed_size == "4b" else 0.22))
-                        gate_cfl = 0.75 if self.seed_size == "400m" else (0.86 if self.seed_size == "800m" else (0.90 if self.seed_size == "4b" else gate_fl))
-                        wp = float(np.clip(GATE_SEED_PRIORS.get(self.seed_size, w_s), 0.05, 0.95))
-                    gate_cl = 0.95 if self.seed_size == "800m" else (0.96 if self.seed_size == "4b" else 0.92)
-                gate_lp = math.log(wp / (1.0 - wp))
+                gate_fl = self._gate_floor_w(after_tool_res=after_tool_res, is_recipe=is_recipe)
+                gate_cfl = self._gate_conf_floor_w(after_tool_res=after_tool_res, is_recipe=is_recipe)
+                gate_cl = self._gate_ceil_w()
+                gate_lp = self._gate_logit_prior(after_tool_res=after_tool_res, is_recipe=is_recipe)
             else:
                 gate_lp = gate_fl = gate_cfl = gate_cl = 0.0
 
@@ -1652,10 +1738,7 @@ def dual_width_seed_engine(base=None):
             legacy_seed = bool((self._big_meta or {}).get("remote_legacy", False))
             big_pi_seed = pi_trained and (self.seed_size in ("400m", "800m", "4b"))
             big_special_seed = big_pi_seed and special_trained and not legacy_seed
-            clean_v7_gate = big_special_seed and (
-                os.environ.get("MAMBANEST_CLEAN_V7_GATE", "0") == "1"
-                or bool((self._big_meta or {}).get("v7_clean_gate", False))
-            )
+            clean_v7_gate = big_special_seed and self._clean_gate_enabled()
             has_nondiag_align = bool(
                 self._exp_align_slots is not None
                 and any(k in self._exp_align_slots for k in ("U", "V", "W"))
@@ -2412,10 +2495,7 @@ def dual_width_seed_engine(base=None):
             legacy_seed = bool((self._big_meta or {}).get("remote_legacy", False))
             big_pi_seed = pi_trained and (self.seed_size in ("400m", "800m", "4b"))
             big_special_seed = big_pi_seed and special_trained and not legacy_seed
-            clean_v7_gate = big_special_seed and (
-                os.environ.get("MAMBANEST_CLEAN_V7_GATE", "0") == "1"
-                or bool((self._big_meta or {}).get("v7_clean_gate", False))
-            )
+            clean_v7_gate = big_special_seed and self._clean_gate_enabled()
             has_nondiag_align = bool(
                 self._exp_align_slots is not None
                 and any(k in self._exp_align_slots for k in ("U", "V", "W"))
@@ -2775,10 +2855,7 @@ def dual_width_seed_engine(base=None):
             legacy_seed = bool((self._big_meta or {}).get("remote_legacy", False))
             big_pi_seed = pi_trained and (self.seed_size in ("400m", "800m", "4b"))
             big_special_seed = big_pi_seed and special_trained and not legacy_seed
-            clean_v7_gate = big_special_seed and (not post_grep_hit) and (
-                os.environ.get("MAMBANEST_CLEAN_V7_GATE", "0") == "1"
-                or bool((self._big_meta or {}).get("v7_clean_gate", False))
-            )
+            clean_v7_gate = big_special_seed and (not post_grep_hit) and self._clean_gate_enabled()
             has_nondiag_align = bool(
                 self._exp_align_slots is not None
                 and any(k in self._exp_align_slots for k in ("U", "V", "W"))
@@ -4313,13 +4390,51 @@ def dual_width_seed_engine(base=None):
                         mix_nll.append(-lp0)
                         seed_nll.append(-lp0)
                     else:
-                        # Hidden-space fused mixture loss (1 head pass per token)
-                        T_len = int(hs.shape[1])
-                        h_fused = []
-                        for t_idx in range(T_len):
-                            hm, _ = self._fuse_hidden(hs[:, t_idx], self.logw, None)
-                            h_fused.append(hm)
-                        h_fused_mx = mx.stack(h_fused, axis=0).astype(self.dt)
+                        # Hidden-space fused mixture loss (vectorized across T, 1 head pass)
+                        if isinstance(self.combiner, HiddenCombinerMLX) and not self.combiner.stateful:
+                            hs_f = hs.astype(mx.float32)
+                            if self._align_slots is not None:
+                                za = hs_f * self._align_slots["scale"][:, None, :] + self._align_slots["bias"][:, None, :]
+                            else:
+                                za = hs_f
+                            za_tkd = mx.swapaxes(za, 0, 1)  # (T, k, 1024)
+                            T_len = int(za_tkd.shape[0])
+                            if self.weights == "combiner" and self.combiner.arch == "set_mlp":
+                                w = self.combiner.mx_weights()
+                                p0 = (za_tkd * mx.array(1.0 / 32.0, dtype=mx.float32)) @ w["in_proj.weight"].T + w["in_proj.bias"]
+                                p = p0 * mx.sigmoid(p0)
+                                ctx = mx.mean(p, axis=1, keepdims=True)
+                                q = ctx @ w["q_proj.weight"].T + w["q_proj.bias"]
+                                k_p = p @ w["k_proj.weight"].T + w["k_proj.bias"]
+                                qk = mx.sum(q * k_p, axis=-1) * mx.array(1.0 / math.sqrt(float(self.combiner.width)), dtype=mx.float32)
+                                cat = mx.concatenate([p, p - mx.broadcast_to(ctx, p.shape)], axis=-1)
+                                hs0 = cat @ w["h_proj.weight"].T + w["h_proj.bias"]
+                                lwf = self.logw.astype(mx.float32)
+                                lw = mx.broadcast_to((lwf - mx.logsumexp(lwf, axis=0))[None, :], (T_len, k))
+                                if "geom_proj.weight" in w:
+                                    sq = za_tkd * za_tkd
+                                    rms = mx.sqrt(mx.mean(sq, axis=-1) + mx.array(1e-6, dtype=mx.float32)) * mx.array(1.0 / 8.0, dtype=mx.float32)
+                                    u = za_tkd * mx.rsqrt(mx.sum(sq, axis=-1, keepdims=True) + mx.array(1e-6, dtype=mx.float32))
+                                    cos_seed = mx.sum(u * u[:, 0:1, :], axis=-1)
+                                    cos_panel = mx.sum(u * mx.mean(u, axis=1, keepdims=True), axis=-1)
+                                    is_seed = mx.broadcast_to(mx.array([1.0] + [0.0] * (k - 1), dtype=mx.float32)[None, :], (T_len, k))
+                                    g = mx.stack([rms, cos_seed, cos_panel, is_seed, lw], axis=-1)
+                                    hs0 = hs0 + (g @ w["geom_proj.weight"].T + w["geom_proj.bias"])
+                                hs_act = hs0 * mx.sigmoid(hs0)
+                                delta = (hs_act @ w["out_proj.weight"].T + w["out_proj.bias"])[..., 0] + qk
+                                scores = delta + w["prior_eta"].reshape(()) * lw
+                                b_w = mx.softmax(scores, axis=-1)
+                                h_fused_mx = mx.sum(b_w[:, :, None] * za_tkd, axis=1).astype(self.dt)
+                            else:
+                                w_s_arr = mx.softmax(self.logw.astype(mx.float32), axis=0)[None, :, None]
+                                h_fused_mx = mx.sum(w_s_arr * za_tkd, axis=1).astype(self.dt)
+                        else:
+                            T_len = int(hs.shape[1])
+                            h_fused = []
+                            for t_idx in range(T_len):
+                                hm, _ = self._fuse_hidden(hs[:, t_idx], self.logw, None)
+                                h_fused.append(hm)
+                            h_fused_mx = mx.stack(h_fused, axis=0).astype(self.dt)
                         lgm = self.logits(h_fused_mx)
                         lpm = mx.take_along_axis(lgm - mx.logsumexp(lgm, axis=-1, keepdims=True), y[:, None], axis=-1)[:, 0]
                         mix_nll.append(-lpm)
@@ -4369,12 +4484,7 @@ def dual_width_seed_engine(base=None):
 
                 xe = mx.broadcast_to(self.embed(x_ids)[None], (est["k"], x_ids.shape[0], self.d))
                 he = E.body_forward(layers_e, norm_fe, xe, pst_e)  # (k_exp, T, 1024)
-                T_len = int(he.shape[1])
-                h_exp_list = []
-                for t_idx in range(T_len):
-                    hm_e, _ = fuse_experts_only_mx(self.combiner, self.weights, he[:, t_idx], self._exp_align_slots, self._exp_logw)
-                    h_exp_list.append(hm_e)
-                h_exp_mx = mx.stack(h_exp_list, axis=0).astype(self.dt)
+                h_exp_mx = fuse_experts_batch_mx(self.combiner, self.weights, he, self._exp_align_slots, self._exp_logw).astype(self.dt)
                 lg_e = self.logits(h_exp_mx)
                 lp_e_full = lg_e - mx.logsumexp(lg_e, axis=-1, keepdims=True)
                 lp_e = mx.take_along_axis(lp_e_full, y[:, None], axis=-1)[:, 0]

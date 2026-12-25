@@ -52,6 +52,10 @@ def runtime_k(args, manifest, table_path, max_k, log=print):
         log('K table unavailable; using existing K until this bundle is benchmarked')
         return int(args.k)
     space = 'hidden' if manifest.get('pi', {}).get('mix', {}).get('mix_space') == 'hidden' else 'probability'
-    k = select_k(json.loads(path.read_text()), machine_id(), bundle_id(manifest), space, max_k=max_k)
+    try:
+        k = select_k(json.loads(path.read_text()), machine_id(), bundle_id(manifest), space, max_k=max_k)
+    except ValueError:
+        log('K table has no entry for this bundle; using existing K until this bundle is benchmarked')
+        return int(args.k)
     log(f'measured device policy: K={k} total bodies, target=200 tok/s')
     return k
