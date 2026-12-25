@@ -94,6 +94,14 @@ def _build(a, log=print):
                  preload_mb=getattr(a, "preload_mb", None))
 
 
+def _default_pi_lib() -> str:
+    from pathlib import Path
+    w = Path(__file__).resolve().parents[2] / "weights"
+    if (w / "pi-wholenest-v10").is_dir():
+        return "pi-wholenest-v10"
+    return "pi-memgpt-4096"
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="mambanest", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd")
@@ -105,7 +113,7 @@ def main(argv=None) -> int:
     p.add_argument("--host", default="127.0.0.1"); p.add_argument("--port", type=int, default=8080)
     p.add_argument("--exit-with", dest="exit_with", type=int, default=0, help="stop when this process is gone (set by ./mambanest pi)")
     p = sub.add_parser("pi", help="chat in pi (installs pi if needed, runs the server for as long as pi is open); pi's own arguments go after --"); _run_args(p)
-    p.set_defaults(lib=os.environ.get("MAMBANEST_LIB", "pi-memgpt-4096"))
+    p.set_defaults(lib=os.environ.get("MAMBANEST_LIB", _default_pi_lib()))
     p.add_argument("--port", type=int, default=0, help="the server's port (default: a free one)")
     p.add_argument("--global-install", dest="global_install", action="store_true", help="when pi is missing, install it with npm -g, not into this repository")
     p.add_argument("--no-install", dest="no_install", action="store_true", help="when pi is missing, do not install it")
@@ -145,7 +153,7 @@ def main(argv=None) -> int:
         argv, pi_extra = argv[:cut], argv[cut + 1:]
     a = ap.parse_args(argv)
     if a.cmd == "pi" and not any(x == "--lib" or x.startswith("--lib=") for x in argv) and not os.environ.get("MAMBANEST_LIB"):
-        a.lib = os.environ.get("MAMBANEST_PI_LIB", "pi-memgpt-4096")
+        a.lib = os.environ.get("MAMBANEST_PI_LIB", _default_pi_lib())
     if not getattr(a, "manifest", "v1"):
         a.manifest = "v1"
         if str(getattr(a, "lib", "")) == "pi" or str(getattr(a, "lib", "")).startswith("pi-"):

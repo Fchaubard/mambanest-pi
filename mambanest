@@ -57,14 +57,24 @@ fi
 if [ -d "$HERE/runtime/tiktoken_cache" ]; then
   export TIKTOKEN_CACHE_DIR="${TIKTOKEN_CACHE_DIR:-$HERE/runtime/tiktoken_cache}"
 fi
-if [ -d "$HERE/weights/pi-memgpt-4096" ]; then
+BUNDLED_LIB=""
+if [ -d "$HERE/weights/pi-wholenest-v10" ]; then
+  BUNDLED_LIB="pi-wholenest-v10"
+elif [ -d "$HERE/weights/pi-memgpt-4096" ]; then
+  BUNDLED_LIB="pi-memgpt-4096"
+fi
+if [ -n "$BUNDLED_LIB" ]; then
+  BUNDLED_TSHIRT="$HERE/weights/tshirt_seeds_grpo_v7"
+  if [ -d "$HERE/weights/tshirt_seeds_grpo_v10" ]; then
+    BUNDLED_TSHIRT="$HERE/weights/tshirt_seeds_grpo_v10"
+  fi
   export MAMBANEST_CACHE="${MAMBANEST_CACHE:-$HERE/weights}"
   export MAMBANEST_SOURCE="${MAMBANEST_SOURCE:-$HERE/weights}"
   export MAMBANEST_PI_SOURCE="${MAMBANEST_PI_SOURCE:-$HERE/weights}"
-  export MAMBANEST_TSHIRT_SOURCE="${MAMBANEST_TSHIRT_SOURCE:-$HERE/weights/tshirt_seeds_grpo_v7}"
+  export MAMBANEST_TSHIRT_SOURCE="${MAMBANEST_TSHIRT_SOURCE:-$BUNDLED_TSHIRT}"
   export MAMBANEST_OFFLINE="${MAMBANEST_OFFLINE:-1}"
 fi
-export MAMBANEST_LIB="${MAMBANEST_LIB:-pi-memgpt-4096}"
+export MAMBANEST_LIB="${MAMBANEST_LIB:-${BUNDLED_LIB:-pi-memgpt-4096}}"
 export MAMBANEST_PRELOAD_MB="${MAMBANEST_PRELOAD_MB:-680}"
 if [ -x "$HERE/.pi-local/node_modules/.bin/pi" ]; then
   export MAMBANEST_PI="${MAMBANEST_PI:-$HERE/.pi-local/node_modules/.bin/pi}"
@@ -78,10 +88,14 @@ elif [[ "${ARGS[0]}" == -* ]] && [ "${ARGS[0]}" != "-h" ] && [ "${ARGS[0]}" != "
   ARGS=("pi" "${ARGS[@]}")
 fi
 
-# Default `./mambanest pi` to the Full AA-Exact `pi-memgpt-4096` (`v5_8192_r2`) library + M5 `int4` bodies / `int6` heads (+ fp16 special rows) + `40m` drafter
+# Default `./mambanest pi` to the bundled Whole-Nest v10 (`pi-wholenest-v10`) or `pi-memgpt-4096` library + lossless speculative decoding
 if [ "${#ARGS[@]}" -ge 1 ] && [ "${ARGS[0]}" = "pi" ]; then
   export MAMBANEST_QUANT="${MAMBANEST_QUANT:-int4}"
-  export MAMBANEST_SPEC_DRAFTER="${MAMBANEST_SPEC_DRAFTER:-40m}"
+  DEFAULT_DRAFTER="40m"
+  if [ -f "$HERE/weights/tshirt_seeds_grpo_v10/80m/meta.json" ]; then
+    DEFAULT_DRAFTER="80m"
+  fi
+  export MAMBANEST_SPEC_DRAFTER="${MAMBANEST_SPEC_DRAFTER:-$DEFAULT_DRAFTER}"
   HAS_LIB=0
   HAS_REROUTE=0
   for arg in "${ARGS[@]}"; do
@@ -96,7 +110,7 @@ if [ "${#ARGS[@]}" -ge 1 ] && [ "${ARGS[0]}" = "pi" ]; then
     fi
   done
   EXTRA_PI_FLAGS=()
-  [ "$HAS_LIB" -eq 0 ] && EXTRA_PI_FLAGS+=("--lib" "pi-memgpt-4096")
+  [ "$HAS_LIB" -eq 0 ] && EXTRA_PI_FLAGS+=("--lib" "$MAMBANEST_LIB")
   [ "$HAS_REROUTE" -eq 0 ] && EXTRA_PI_FLAGS+=("--reroute" "turn")
   if [ "${#EXTRA_PI_FLAGS[@]}" -gt 0 ]; then
     ARGS=("pi" "${EXTRA_PI_FLAGS[@]}" "${ARGS[@]:1}")

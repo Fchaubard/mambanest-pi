@@ -113,14 +113,14 @@ def default_tshirt_source(pi_source: str = "") -> str:
     if pi_source:
         p = Path(pi_source)
         if p.is_dir():
-            for sub in (TSHIRT_RELEASE_SUBDIR, TSHIRT_LEGACY_SUBDIR):
+            for sub in ("tshirt_seeds_grpo_v10", TSHIRT_RELEASE_SUBDIR, TSHIRT_LEGACY_SUBDIR):
                 if (p / sub).is_dir():
                     return str(p / sub)
         return pi_source.rstrip("/") + "/" + TSHIRT_RELEASE_SUBDIR
     from pi_harness.runtime import mac
     base = mac.source("", lib=TSHIRT_RELEASE_SUBDIR).rstrip("/")
     if Path(base).is_dir():
-        for sub in (TSHIRT_RELEASE_SUBDIR, TSHIRT_LEGACY_SUBDIR):
+        for sub in ("tshirt_seeds_grpo_v10", TSHIRT_RELEASE_SUBDIR, TSHIRT_LEGACY_SUBDIR):
             if (Path(base) / sub).is_dir():
                 return str(Path(base) / sub)
     return base + "/" + TSHIRT_RELEASE_SUBDIR
@@ -737,10 +737,13 @@ def dual_width_seed_engine(base=None):
             seed_size: str = "80m",
             tshirt_store: Optional[TShirtSeedStore] = None,
             big_seed_weight: Optional[float] = None,
+            manifest_seed_floor: float = 0.0,
+            gate_override_path: Optional[Path] = None,
             **kw,
         ) -> None:
             self.seed_size = "80m"
             self.tshirt_store = tshirt_store or TShirtSeedStore()
+            self._manifest_seed_floor = float(manifest_seed_floor or 0.0)
             self._big_seed_weight_override = float(big_seed_weight) if big_seed_weight is not None else (
                 float(os.environ["MAMBANEST_BIG_SEED_WEIGHT"]) if os.environ.get("MAMBANEST_BIG_SEED_WEIGHT") else None
             )
@@ -758,7 +761,11 @@ def dual_width_seed_engine(base=None):
             self._exp_h: Optional[mx.array] = None
             self._exp_align_slots: Optional[dict] = None
             self._exp_logw: Optional[mx.array] = None
-            self._dual_gate: Optional[DualWidthGateMLX] = self.tshirt_store.load_gate_mlx()
+            self._dual_gate: Optional[DualWidthGateMLX] = (
+                DualWidthGateMLX.load(Path(gate_override_path))
+                if (gate_override_path is not None and Path(gate_override_path).is_file() and os.environ.get("MAMBANEST_DUAL_GATE", "1") != "0")
+                else self.tshirt_store.load_gate_mlx()
+            )
             self._anchor_in_tool: bool = False
             self._dual_fns: dict = {}
             self._align_ones = mx.ones((1, 1), dtype=E.F32)
@@ -1143,6 +1150,12 @@ def dual_width_seed_engine(base=None):
                     return 0.20
                 if top_exp == "pi81m-v2r11-human-chat-math" and self._is_recipe_turn():
                     return 0.16
+            if bool((self._big_meta or {}).get("v10_post_trained", False)):
+                env_v10_fl = os.environ.get("MAMBANEST_V10_SEED_FLOOR", "").strip()
+                if env_v10_fl:
+                    return float(env_v10_fl)
+                if self._manifest_seed_floor > 0.0:
+                    return float(self._manifest_seed_floor)
             if self.seed_size == "400m":
                 return 0.62
             if self.seed_size == "800m":

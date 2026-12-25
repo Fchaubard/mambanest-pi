@@ -748,6 +748,9 @@ def build(a, log=print):
             eng_extra["body_id_map"] = bmap
             eng_extra["seed_size"] = getattr(a, "seed_size", None) or os.environ.get("MAMBANEST_SEED_SIZE", "800m")
             eng_extra["tshirt_store"] = TShirtSeedStore(default_tshirt_source(source(getattr(a, "source", ""), a.lib)), log=log)
+            eng_extra["manifest_seed_floor"] = float(mix.get("seed_floor", 0.0) or 0.0)
+            if "dual_width_gate" in routers and library.have("router:dual_width_gate"):
+                eng_extra["gate_override_path"] = library.path("router:dual_width_gate", quiet=True)
         elif combiner is not None and hasattr(combiner, "corr"):
             from .corr import corr_engine
             Eng = corr_engine(E.Engine)

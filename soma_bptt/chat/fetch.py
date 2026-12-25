@@ -48,7 +48,7 @@ def default_source() -> str:
     if bucket:
         return f"s3://{bucket}/{os.environ.get('MAMBANEST_S3_PREFIX', 'mambanest').strip('/')}/release/mlx"
     local_weights = Path(__file__).resolve().parents[2] / "weights"
-    if local_weights.is_dir() and (local_weights / "pi-memgpt-4096").is_dir():
+    if local_weights.is_dir() and ((local_weights / "pi-wholenest-v10").is_dir() or (local_weights / "pi-memgpt-4096").is_dir()):
         return str(local_weights)
     return DEFAULT_RELEASE_SOURCE
 

@@ -40,7 +40,7 @@ unset WASABI_ACCESS_KEY WASABI_SECRET_KEY AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KE
 
 # If running from a fresh git clone without bundled ./runtime or ./weights, delegate directly to ./mambanest
 # (which creates .venv-chat from system Python 3.10-3.14, installs pi if needed, and fetches weights from GitHub Releases)
-if [ -z "$BUNDLED_PY" ] || [ ! -d "$HERE/weights/pi-memgpt-4096" ]; then
+if [ -z "$BUNDLED_PY" ] || { [ ! -d "$HERE/weights/pi-wholenest-v10" ] && [ ! -d "$HERE/weights/pi-memgpt-4096" ]; }; then
   if [ -z "${MAMBANEST_CWD:-}" ]; then
     if [ "$CALLER_CWD_PHYS" = "$HERE" ]; then
       mkdir -p "$HERE/workspace"
@@ -76,14 +76,23 @@ fi
 # Strip any ambient cloud credentials so the bundle always runs 100% self-contained from ./weights
 unset WASABI_ACCESS_KEY WASABI_SECRET_KEY AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY SOMA_S3_BUCKET WASABI_BUCKET
 
+DEFAULT_BUNDLED_LIB="pi-memgpt-4096"
+if [ -d "$HERE/weights/pi-wholenest-v10" ]; then
+  DEFAULT_BUNDLED_LIB="pi-wholenest-v10"
+fi
+DEFAULT_BUNDLED_TSHIRT="$HERE/weights/tshirt_seeds_grpo_v7"
+if [ -d "$HERE/weights/tshirt_seeds_grpo_v10" ]; then
+  DEFAULT_BUNDLED_TSHIRT="$HERE/weights/tshirt_seeds_grpo_v10"
+fi
+
 export PATH="$VENV/bin:$HERE/bin:$HERE/runtime/node/bin:$HERE/runtime/bin:$PATH"
 export TIKTOKEN_CACHE_DIR="$HERE/runtime/tiktoken_cache"
 export MAMBANEST_VENV="$VENV"
 export MAMBANEST_CACHE="$HERE/weights"
 export MAMBANEST_SOURCE="$HERE/weights"
 export MAMBANEST_PI_SOURCE="$HERE/weights"
-export MAMBANEST_TSHIRT_SOURCE="${MAMBANEST_TSHIRT_SOURCE:-$HERE/weights/tshirt_seeds_grpo_v7}"
-export MAMBANEST_LIB="${MAMBANEST_LIB:-pi-memgpt-4096}"
+export MAMBANEST_TSHIRT_SOURCE="${MAMBANEST_TSHIRT_SOURCE:-$DEFAULT_BUNDLED_TSHIRT}"
+export MAMBANEST_LIB="${MAMBANEST_LIB:-$DEFAULT_BUNDLED_LIB}"
 export MAMBANEST_OFFLINE="1"
 export MAMBANEST_PI="$HERE/.pi-local/node_modules/.bin/pi"
 
@@ -99,5 +108,9 @@ if [ -z "${MAMBANEST_CWD:-}" ]; then
   fi
 fi
 
-echo "MambaNest Prof Edition: launching pi harness (800m v7 GRPO seed + all 10 T-shirt seeds + Full AA-Exact 81M expert bank, 1M+ context, offline weights)..."
+if [ "$MAMBANEST_LIB" = "pi-wholenest-v10" ]; then
+  echo "MambaNest Prof Edition (Whole-Nest v10): starting pi harness (v10 GRPO T-shirt seeds + 768 post-trained 81M experts, 1M+ context, offline weights)..."
+else
+  echo "MambaNest Prof Edition: launching pi harness (800m v7 GRPO seed + all 10 T-shirt seeds + Full AA-Exact 81M expert bank, 1M+ context, offline weights)..."
+fi
 exec "$HERE/mambanest" pi "$@"
