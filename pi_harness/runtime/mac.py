@@ -78,11 +78,23 @@ def describe(choice: dict) -> str:
 TOK_S = {1: 333, 4: 189}
 
 
-def speed_note(k: int) -> str:
+TOK_S_BY_SEED = {
+    "80m": "210-580 tok/s",
+    "400m": "110-320 tok/s",
+    "800m": "90-265 tok/s",
+    "4b": "40-125 tok/s",
+}
+
+
+def speed_note(k: int, seed_size: str = "") -> str:
+    sz = (seed_size or os.environ.get("MAMBANEST_SEED_SIZE") or "800m").strip().lower()
+    rng_txt = TOK_S_BY_SEED.get(sz, "90-265 tok/s")
     if k == 1:
-        return f"1 body (the pi seed alone): about {TOK_S[1]} tokens per second on this Mac. The default is 4 (the seed and the router's 3 experts)."
-    return (f"{k} bodies (the pi seed and the router's {k - 1} experts; the seed is always one)" + (f": about {TOK_S[k]} tokens per second on this Mac" if k in TOK_S else "")
-            + f". --k 1 = the seed alone, about {TOK_S[1]} tokens per second; on held-out pi text it scores within 0.01 nats of 4 bodies.")
+        return f"1 body (the {sz} pi seed alone): {rng_txt} across Apple Silicon Macs. Default k=4 pairs the seed with 3 routed 81M experts."
+    return (
+        f"{k} bodies ({sz} pi seed + {k - 1} routed 81M experts): {rng_txt} across Apple Silicon Macs "
+        f"(switch live in pi via /seed_size 80m|400m|800m|4b or /k 1..16)."
+    )
 
 
 PI_MANIFEST = "v3"          # the release ./mambanest --lib pi runs when no --manifest is given (v1 = pi-seed-v3-final; v2 = pi-seed-x1-a; v3 = pi-seed-x1-g, agent pifix)

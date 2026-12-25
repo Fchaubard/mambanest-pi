@@ -217,7 +217,10 @@ def wait_ready(url: str, proc, timeout: float = 600.0, say=print) -> bool:
             pass
         if not told and time.time() - t0 > 4:
             told = True
-            say("  (loading the weights; the first run also fetches the output layer and the seed, about 0.3 GB)")
+            if os.environ.get("MAMBANEST_OFFLINE", "") not in ("", "0"):
+                say("  (loading local MLX weights and warming Metal kernels...)")
+            else:
+                say("  (loading the weights; the first run also fetches the output layer and the seed, about 0.3 GB)")
         time.sleep(0.25)
     return False
 
@@ -292,7 +295,7 @@ def run(a, extra: Sequence[str] = (), say=print, popen=subprocess.Popen, call=su
                + ". It is a small model: look at what it does." if tools else ""))
         if choice["builtin"]:
             say(f"pi works in {os.environ.get('MAMBANEST_CWD') or os.getcwd()}")
-        say(mac.speed_note(int(getattr(a, "k", 4) or 4)))
+        say(mac.speed_note(int(getattr(a, "k", 4) or 4), str(getattr(a, "seed_size", "") or "")))
     elif getattr(a, "tools", "") not in ("", "off"):
         say("--tools needs the pi library: ./mambanest pi --lib pi --tools on. The research library was never trained to call tools; they stay off.")
     say(f"starting the MambaNest server on {url} ({a.k} bodies, re-route {a.reroute}; its log: {log_path})")
