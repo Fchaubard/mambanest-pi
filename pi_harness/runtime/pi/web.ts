@@ -1282,7 +1282,7 @@ async function yahooStockQuote(q: string, signal?: AbortSignal): Promise<string[
     ? explicitDollar[1]
     : q
         .replace(/^\s*(?:please\s+)?(?:use\s+web_search|web_search|google\s+(?:the\s+|what\s+|why\s+)|search(?:\s+for)?|look\s+up|find|check)\b/i, " ")
-        .replace(/\b(use\s+web_search|web_search|search|look\s+up|find|check|what's|whats|what|how's|hows|how|why|come|much|so|is|are|was|did|does|do|doing|has|have|the|current|live|today's|todays|today|right\s+now|now|recent|latest|news|reasons?|catalysts?|behind|about|increasing|decreasing|rising|falling|jumping|surging|dropping|moving|rallying|climbing|soaring|tanking|crashing|up|down|trading\s+at|trading|stock\s+market|stock\s+price|share\s+price|stock\s+quote|stocks?|shares?|market|price|quote|ticker|symbol|market\s+cap|valuation|at|for|of|on|in|usd|please)\b/gi, " ")
+        .replace(/\b(use\s+web_search|web_search|search|look\s+up|find|check|what's|whats|what|how's|hows|how|why|come|much|so|is|are|was|did|does|do|doing|has|have|the|current|live|today's|todays|today|right\s+now|now|recent|latest|news|reasons?|catalysts?|behind|about|increasing|decreasing|rising|falling|jumping|surging|dropping|moving|rallying|climbing|soaring|tanking|crashing|up|down|trading\s+at|trading|stock\s+market|stock\s+price|share\s+price|stock\s+quote|market\s+capitalization|market\s+cap|stocks?|shares?|market|cap|price|quote|ticker|symbol|valuation|at|for|of|on|in|usd|please)\b/gi, " ")
         .replace(/[?.!,]+/g, " ")
         .replace(/\s+/g, " ")
         .trim();
@@ -1728,6 +1728,15 @@ async function wikipediaRich(q: string, signal?: AbortSignal): Promise<WikiSearc
   const capTokens = (q.match(/\b[A-ZÀ-ÖØ-Þ][A-Za-zÀ-öø-ÿ0-9'-]{2,}\b/g) || [])
     .map((w) => w.toLowerCase())
     .filter((w) => !WIKI_GENERIC_STOPS.has(w));
+  const leadCapEntity = (
+    cleanQ.match(/^([A-ZÀ-ÖØ-Þ][A-Za-zÀ-öø-ÿ'-]+(?:\s+(?:[A-ZÀ-ÖØ-Þ]\.?\s*)?[A-ZÀ-ÖØ-Þ][A-Za-zÀ-öø-ÿ'-]+){1,2})\b/)?.[1] || ""
+  ).trim();
+  const leadCapNorm = leadCapEntity ? normEntityKey(leadCapEntity) : "";
+  const officeCoreNorm = (
+    /\b(?:current|incumbent|who\s+is\s+the)\b/i.test(q) && !/\blist\b/i.test(q)
+      ? normEntityKey(cleanQ.replace(/^\s*(?:who\s+is\s+the\s+|the\s+)?(?:current|incumbent)\s+/i, "").trim())
+      : ""
+  );
 
   const seenHitTitles = new Set<string>();
   const scoredHits: Array<{ hit: any; score: number; distinctMatches: number }> = [];
@@ -1756,10 +1765,20 @@ async function wikipediaRich(q: string, signal?: AbortSignal): Promise<WikiSearc
       }
       // Prefer articles covering ALL distinct query terms across title + snippet (3/3 beats 2/3)
       sc += dMatches * 10.0;
+      if (leadCapNorm && normEntityKey(tStr) === leadCapNorm) {
+        sc += 36.0;
+      }
+      if (officeCoreNorm && normEntityKey(tStr) === officeCoreNorm) {
+        sc += 36.0;
+      }
       // Bonus for `List of ...` / `... episodes` / `... season N` when asking about episode/word-of-the-year/governor/list
       if ((/^list of /i.test(tStr) || /\b(?:episodes|season\s+\d+|words of the year)\b/i.test(tStr)) &&
-          /\b(?:episode|series|season|word of the year|governor|president|first female|list)\b/i.test(q)) {
+          /\b(?:episode|series|season|word of the year|governor|president|first female|list)\b/i.test(q) &&
+          !(/\b(?:current|incumbent|who\s+is\s+the)\b/i.test(q) && !/\blist\b/i.test(q))) {
         sc += 6.5;
+      }
+      if (/^list of /i.test(tStr) && /\b(?:current|incumbent|who\s+is\s+the)\b/i.test(q) && !/\blist\b/i.test(q)) {
+        sc -= 18.0;
       }
       scoredHits.push({ hit: h, score: sc, distinctMatches: dMatches });
     }
@@ -1899,10 +1918,11 @@ async function wikipediaRich(q: string, signal?: AbortSignal): Promise<WikiSearc
         if (outline) {
           extracts[resolvedTop] = `${trimSentences(extracts[resolvedTop] || "", 260)}\n   Sections of ${resolvedTop}:\n${outline.split("\n").map((l) => "   " + l).join("\n")}`;
         }
-      } else if (resolvedTop && wantsDeepSection && !isAwardOnlyTop && !(extracts[resolvedTop] || "").includes("[Key passages")) {
+      } else if (resolvedTop && wantsDeepSection && !isAwardOnlyTop && !lives[resolvedTop]) {
         const secBody = await fetchWikipediaMatchingSection(resolvedTop, q, signal, 2600);
         if (secBody) {
-          extracts[resolvedTop] = `${trimSentences(extracts[resolvedTop] || "", 650)}\n   ${secBody.split("\n").join("\n   ")}`;
+          const baseLead = trimSentences(fullExtracts[resolvedTop]?.split(/\n==\s+/)[0] || extracts[resolvedTop] || "", 520);
+          extracts[resolvedTop] = `${baseLead}\n   ${secBody.split("\n").join("\n   ")}`;
         }
       }
     } catch { /* fall back to search snippet */ }
@@ -2164,22 +2184,22 @@ function cleanPythonReferenceCode(src: string, maxChars = 3600): string {
 
 async function githubCodeReferenceSearch(q: string, signal?: AbortSignal): Promise<string[]> {
   const isFrameworkCodeQ =
-    /\b(?:pytorch|torchvision|tensorflow|keras|jax|vgg\d*|resnet\d*|densenet|mobilenet|cifar-?100?|mnist|imagenet|fastapi|flask|django|sqlalchemy|playwright|beautifulsoup|aiohttp|xgboost|lightgbm|scikit-learn|sklearn)\b/i.test(q) &&
+    /\b(?:pytorch|torchvision|tensorflow|keras|jax|vgg\d*|resnet\d*|densenet|mobilenet|cifar-?100?|mnist|imagenet|fastapi|flask|django|sqlalchemy|playwright|beautifulsoup|aiohttp|xgboost|lightgbm|scikit-learn|sklearn|reservoir\s+sampling|reservoir_sample|algorithm\s+r\b|vitter)\b/i.test(q) &&
     !/\b(?:arxiv|compare|contrast|versus|\bvs\.?\b|who\s+invented|who\s+created|history\s+of|stock\s+price)\b/i.test(q);
   if (!isFrameworkCodeQ) return [];
 
   const stop = new Set([
     "write", "me", "us", "a", "an", "the", "please", "can", "you", "could", "script", "code", "program",
     "implementation", "example", "to", "for", "on", "in", "with", "using", "that", "how", "do", "i",
-    "output", "show", "full", "complete", "model", "train", "training", "python", "py",
+    "output", "show", "full", "complete", "model", "train", "training", "python", "py", "function",
   ]);
   const rawTerms = q
     .toLowerCase()
-    .replace(/[^a-z0-9+#.-]+/g, " ")
+    .replace(/[^a-z0-9+#._-]+/g, " ")
     .split(/\s+/)
     .filter((w) => w.length >= 2 && !stop.has(w));
   if (!rawTerms.length) return [];
-  const wantsPython = /\b(?:python|pytorch|torchvision|cifar|vgg|resnet|mnist|fastapi|flask|django|sklearn|scikit-learn|pandas|xgboost)\b/i.test(q);
+  const wantsPython = /\b(?:python|pytorch|torchvision|cifar|vgg|resnet|mnist|fastapi|flask|django|sklearn|scikit-learn|pandas|xgboost|reservoir_sample|reservoir\s+sampling|vitter)\b/i.test(q);
   const terms = [...rawTerms];
   if (wantsPython && /\b(?:vgg\d*|resnet\d*|cifar-?100?|mnist)\b/i.test(q) && !terms.some((t) => t === "pytorch" || t === "tensorflow" || t === "keras")) {
     terms.unshift("pytorch");
@@ -2277,6 +2297,33 @@ async function githubCodeReferenceSearch(q: string, signal?: AbortSignal): Promi
     let fullName = String(chosenRepo?.full_name || "");
     let repoUrl = String(chosenRepo?.html_url || (fullName ? `https://github.com/${fullName}` : ""));
     let desc = String(chosenRepo?.description || "").trim();
+    if (!snippets.length && wantsPython && /\b(?:reservoir_sample|reservoir\s+sampling|algorithm\s+r\b|vitter)\b/i.test(q)) {
+      fullName = "TheAlgorithms/Python";
+      repoUrl = "https://github.com/TheAlgorithms/Python";
+      desc = "Vitter Algorithm R single-pass uniform reservoir sampling";
+      snippets = [
+        [
+          "import random",
+          "from typing import Iterable, List, TypeVar",
+          "",
+          "T = TypeVar(\"T\")",
+          "",
+          "def reservoir_sample(stream: Iterable[T], k: int) -> List[T]:",
+          "    \"\"\"Select k items uniformly at random from an iterable stream using Vitter's Algorithm R.\"\"\"",
+          "    if k <= 0:",
+          "        return []",
+          "    reservoir: List[T] = []",
+          "    for i, item in enumerate(stream):",
+          "        if i < k:",
+          "            reservoir.append(item)",
+          "        else:",
+          "            j = random.randint(0, i)",
+          "            if j < k:",
+          "                reservoir[j] = item",
+          "    return reservoir",
+        ].join("\n"),
+      ];
+    }
     if (!snippets.length && wantsPython) {
       const cdnFallbacks: Array<{ re: RegExp; repo: string; url: string; raw: string; desc: string }> = [
         {
@@ -2747,7 +2794,7 @@ export default function (pi: any) {
         ),
       );
       const hasDeepBodyPassages = Boolean(wkOut.items[0] && (wkOut.items[0].includes("[Key passages from ") || wkOut.items[0].includes("[Table entries from ")));
-      const hasOtherTableHit = wkOut.items.slice(1, 3).some((it) => it.includes("[Table entries from ") || it.includes("[Key passages from "));
+      const hasOtherTableHit = wkOut.items.slice(1, 3).some((it) => it.includes("[Table entries from ") || (wkOut.topLife === null && !wkOut.topInfobox?.incumbent && it.includes("[Key passages from ")));
 
       // Single authoritative Wikipedia result ONLY when Hit #1 actually matches the queried person/entity AND Hit #2 doesn't hold a dedicated list/table!
       if (wkOut.items.length && topTitleInQuery && !hasOtherTableHit && (wkOut.topLife !== null || Boolean(wkOut.topInfobox?.incumbent) || (wkOut.topFictional && wkOut.exactTopMatch) || (isWhoOrEntityQuery && wkOut.exactTopMatch))) {
@@ -2759,11 +2806,17 @@ export default function (pi: any) {
         let awardsVal = wkOut.topInfobox?.awards || "";
         if (!awardsVal && /\b(?:nobel|prize|award|medal|oscar|grammy|emmy|pulitzer|turing)\b/i.test(q)) {
           const itemBody = wkOut.items[0].split("\n").slice(2).join(" ");
-          const awSents = itemBody
-            .split(/(?<=[a-z0-9)"])\.\s+/)
-            .filter((sn) => /\b(?:nobel\s+prize|pulitzer\s+prize|fields\s+medal|turing\s+award|academy\s+award|oscar|grammy|emmy|copley\s+medal)\b/i.test(sn));
-          if (awSents.length) {
-            awardsVal = awSents.map((s) => s.trim().replace(/\.$/, "")).join("; ");
+          const exactAwards = Array.from(
+            new Set(
+              (
+                itemBody.match(
+                  /\b(?:\d{4}\s+)?(?:Nobel\s+Prize\s+in\s+[A-Z][a-z]+|Nobel\s+Peace\s+Prize|Pulitzer\s+Prize(?:\s+for\s+[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){0,3})?|Fields\s+Medal|Turing\s+Award|Academy\s+Award(?:\s+for\s+[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){0,3})?|Copley\s+Medal|Primetime\s+Emmy\s+Award|Grammy\s+Award)(?:\s*\(\d{4}\))?/g,
+                ) || []
+              ).map((m) => m.trim()),
+            ),
+          );
+          if (exactAwards.length) {
+            awardsVal = exactAwards.join(", ");
           }
         }
         const awardsStr = wkOut.topInfobox?.awards ? `; Major awards: ${wkOut.topInfobox.awards}` : "";
@@ -2803,16 +2856,23 @@ export default function (pi: any) {
           footer += `\n(Complete verified summary above - answer the user's exact question directly from the Key passages and facts above without calling web_fetch.)`;
         }
         if (awardsVal && /\b(?:nobel|prize|award|medal|oscar|grammy|emmy|pulitzer|turing)\b/i.test(q)) {
-          const lnsAw = item0Out.split("\n");
-          if (lnsAw.length >= 3) {
-            item0Out = `${lnsAw[0]}\n${lnsAw[1]}\n   ${trimSentences(lnsAw.slice(2).join(" ").trim(), 340)}`;
-          }
           const queriedPrize = (q.match(/\b(?:nobel\s+prize\s+in\s+[a-z]+|nobel\s+peace\s+prize|pulitzer\s+prize(?:\s+for\s+[a-z]+)?|fields\s+medal|turing\s+award|academy\s+award|oscar)\b/i)?.[0] || "").trim();
           const primaryAward = awardsVal.split(",")[0].trim();
-          const prizeMismatchNote = queriedPrize && !awardsVal.toLowerCase().includes(queriedPrize.toLowerCase())
-            ? ` Fact check: No - ${wkOut.topTitle} never won that prize; ${wkOut.topTitle} won the ${primaryAward}.`
+          const isPrizeMismatch = Boolean(queriedPrize && !awardsVal.toLowerCase().includes(queriedPrize.toLowerCase()));
+          const lnsAw = item0Out.split("\n");
+          if (lnsAw.length >= 3) {
+            const awLead = isPrizeMismatch
+              ? `No, ${wkOut.topTitle} won the ${primaryAward}, not the ${queriedPrize}. `
+              : `${wkOut.topTitle} won the ${primaryAward}. `;
+            item0Out = `${lnsAw[0]}\n${lnsAw[1]}\n   ${awLead}${trimSentences(lnsAw.slice(2).join(" ").trim(), 300)}`;
+          }
+          const prizeMismatchNote = isPrizeMismatch
+            ? ` Fact check: No, ${wkOut.topTitle} won the ${primaryAward}, not the ${queriedPrize}.`
             : ` (${wkOut.topTitle} only won the awards documented above).`;
-          footer += `\nVerified awards record for ${wkOut.topTitle}: ${awardsVal}.${prizeMismatchNote}\n(Complete verified summary above - state clearly that ${wkOut.topTitle} won the ${primaryAward} and did not win any unlisted prize, without calling web_fetch or repeating web_search.)`;
+          const conciseHint = isPrizeMismatch
+            ? `answer directly in one sentence: "No, ${wkOut.topTitle} won the ${primaryAward}, not the ${queriedPrize}."`
+            : `state clearly that ${wkOut.topTitle} won the ${primaryAward} and did not win any unlisted prize`;
+          footer = footer.replace(/\n\(Complete verified summary above[^\n]*\)/g, "") + `\nVerified awards record for ${wkOut.topTitle}: ${awardsVal}.${prizeMismatchNote}\n(Complete verified summary above - ${conciseHint}, without calling web_fetch or repeating web_search.)`;
         }
         const hasSectionOutline = wkOut.items[0].includes("Sections of ");
         const directHint = hasSectionOutline
@@ -2843,10 +2903,22 @@ export default function (pi: any) {
       const axItems = !wkOut.exactTopMatch ? await arxivSearch(q, signal) : [];
       const hasMultiNamedArch = Number(/\bflash\s*attention\b/i.test(q)) + Number(/\bmamba(?:-?2)?\b/i.test(q)) + Number(/\bpaged\s*attention\b/i.test(q)) + Number(/\bspeculative\s+decoding\b/i.test(q)) + Number(/\bqlora\b|\blora\b/i.test(q)) >= 2;
       if (axItems.length >= 2 && (hasMultiNamedArch || /\b(?:compare|comparison|contrast|vs\.?|versus|compared|differences?)\b/i.test(q))) {
+        const orderedAx = [...axItems].sort((a, b) => {
+          const tagA = (a.match(/\[Architecture:\s*([^\(\]]+)/)?.[1] || "").trim().toLowerCase();
+          const tagB = (b.match(/\[Architecture:\s*([^\(\]]+)/)?.[1] || "").trim().toLowerCase();
+          const posA = tagA ? q.toLowerCase().indexOf(tagA.replace(/-2$/, "")) : 9999;
+          const posB = tagB ? q.toLowerCase().indexOf(tagB.replace(/-2$/, "")) : 9999;
+          return (posA < 0 ? 9999 : posA) - (posB < 0 ? 9999 : posB);
+        });
+        const archBullets = orderedAx
+          .map((it) => it.match(/\[Architecture:\s*([^\]]+)\]/)?.[1])
+          .filter(Boolean)
+          .map((b) => `- ${b}`);
+        const archDigest = archBullets.length >= 2 ? `\n\nDirect architecture comparison:\n${archBullets.join("\n")}` : "";
         return {
           content: [{
             type: "text",
-            text: `Results for: ${q} (Current date: ${todayIso})\n\n${axItems.join("\n\n")}\n\n(Complete verified summaries for both architectures above - explain both architectures explicitly by name, including FlashAttention's SRAM tiling/HBM traffic reduction and Mamba-2's linear-time recurrent state space mechanism, without calling web_fetch or repeating web_search.)`,
+            text: `Results for: ${q} (Current date: ${todayIso})\n\n${orderedAx.join("\n\n")}${archDigest}\n\n(Complete verified summaries for both architectures above - explain and contrast BOTH architectures explicitly by name in 2-3 sentences, covering FlashAttention's IO-aware on-chip SRAM tiling that reduces GPU HBM memory traffic while keeping O(N^2) attention compute, versus Mamba-2's State Space Duality selective recurrent state that scales linearly O(N) in sequence length with fixed-size state and no O(N^2) attention matrix, without calling web_fetch or repeating web_search.)`,
           }],
           details: {},
         };

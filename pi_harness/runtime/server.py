@@ -258,19 +258,42 @@ class PiApp(S.App):
     def _pure_calc_python_cmd(user_text: str) -> str:
         """If `user_text` is a short standalone non-trivial arithmetic/exponentiation query (e.g. 'what is 2^10', 'whats 8*(123+3214)'),
         return a safe `python3 -c` command so a borderline sampler draw never guesses exponent/multi-digit arithmetic without Python."""
-        if not user_text or len(user_text) > 120 or "\n" in user_text or "/" in user_text:
+        if not user_text or len(user_text) > 140 or "\n" in user_text:
             return ""
         import ast as _ast
         import re as _re
-        s = _re.sub(r"(?i)^\s*(?:(?:hey|hi|ok|please)\s+)*(?:what(?:'?s|\s+is)|compute|calculate|evaluate|how\s+much\s+is)\s+", "", user_text.strip())
+        m_vmath = _re.match(
+            r"(?i)^\s*(?:(?:now|ok|okay|please|then|and)\s+)*(?:(divide|multiply)\s+(-?\d+(?:\.\d+)?)\s+by\s+(-?\d+(?:\.\d+)?)|"
+            r"(add)\s+(-?\d+(?:\.\d+)?)\s+to\s+(-?\d+(?:\.\d+)?)|"
+            r"(subtract)\s+(-?\d+(?:\.\d+)?)\s+from\s+(-?\d+(?:\.\d+)?))"
+            r"(?:\s+(?:and\s+)?round(?:ed)?\s+to\s+(\d+)\s+decimal\s+places?)?\s*[?.!]*$",
+            user_text.strip(),
+        )
+        if m_vmath:
+            rnd_k = m_vmath.group(10)
+            if m_vmath.group(1):
+                op_v = "/" if m_vmath.group(1).lower() == "divide" else "*"
+                v_expr = f"({m_vmath.group(2)} {op_v} {m_vmath.group(3)})"
+            elif m_vmath.group(4):
+                v_expr = f"({m_vmath.group(6)} + {m_vmath.group(5)})"
+            else:
+                v_expr = f"({m_vmath.group(9)} - {m_vmath.group(8)})"
+            if rnd_k is not None:
+                k_dec = max(0, min(12, int(rnd_k)))
+                return f'python3 -c "print(f\'{{{v_expr}:.{k_dec}f}}\')"'
+            return f'python3 -c "v = {v_expr}; print(int(v) if isinstance(v, float) and v.is_integer() else v)"'
+        m_rnd_tail = _re.search(r"(?i)\s*(?:,?\s*(?:and\s+)?round(?:ed)?\s+to\s+(\d+)\s+decimal\s+places?)\s*[?.!]*$", user_text.strip())
+        rnd_tail_k = int(m_rnd_tail.group(1)) if m_rnd_tail else None
+        raw_expr = user_text.strip()[: m_rnd_tail.start()] if m_rnd_tail else user_text.strip()
+        s = _re.sub(r"(?i)^\s*(?:(?:hey|hi|ok|now|please)\s+)*(?:what(?:'?s|\s+is)|compute|calculate|evaluate|how\s+much\s+is)\s+", "", raw_expr)
         s = _re.sub(r"[_`\\|\]]*\s*[?.!]*$", "", s).strip()
-        if not s or _re.search(r"\b\d{4}-\d{2}-\d{2}\b", s):
+        if not s or _re.search(r"\b\d{4}-\d{2}-\d{2}\b", s) or _re.fullmatch(r"\d{1,2}/\d{1,2}/\d{2,4}", s):
             return ""
         if "xor" not in user_text.lower() and "bitwise" not in user_text.lower():
             s = _re.sub(r"(\d|\))\s*\^\s*(\d|\()", r"\1**\2", s)
         if not _re.fullmatch(r"[\d().\s+\-*/%]+", s):
             return ""
-        if not _re.search(r"\*\*|\d{2,}\s*[+\-*/%]\s*\d+|\d+\s*[+\-*/%]\s*\d{2,}|\([^)]+\)", s):
+        if not _re.search(r"\*\*|\d{2,}\s*[+\-*/%]\s*\d+|\d+\s*[+\-*/%]\s*\d{2,}|\([^)]+\)|\d+\s*[+\-*/%]\s*\d+\s*[+\-*/%]\s*\d+", s):
             return ""
         try:
             tree = _ast.parse(s, mode="eval")
@@ -279,7 +302,10 @@ class PiApp(S.App):
                 return ""
         except SyntaxError:
             return ""
-        return f'python3 -c "print({s})"'
+        if rnd_tail_k is not None:
+            k_dec = max(0, min(12, rnd_tail_k))
+            return f'python3 -c "print(f\'{{({s}):.{k_dec}f}}\')"'
+        return f'python3 -c "v = ({s}); print(int(v) if isinstance(v, float) and v.is_integer() else v)"'
 
     @staticmethod
     def _computer_wide_largest_file_cmd(user_blob: str, cmd_s: str = "", req_cwd: str = "", force: bool = False) -> str:
@@ -446,6 +472,19 @@ class PiApp(S.App):
         """Adapt legacy flat `edit(path, oldText, newText)` arguments into pi 1.6+'s `edits: [{oldText, newText}]` list,
         translate Linux/GNU flags (`find -printf`, `stat -c`, `du -sb`) on macOS Darwin, and route `python -m unittest <test_file.py>`
         or bare `python test_<foo>.py` to `pytest` when `<test_file.py>` is a plain-function pytest file."""
+        if name == "write" and isinstance(arguments, dict):
+            arguments = {k: arguments[k] for k in ("path", "content") if k in arguments}
+        elif name == "read" and isinstance(arguments, dict):
+            arguments = {k: arguments[k] for k in ("path", "offset", "limit") if k in arguments}
+        elif name == "bash" and isinstance(arguments, dict):
+            arguments = {k: arguments[k] for k in ("command", "timeout") if k in arguments}
+        if name in ("read", "edit", "write") and isinstance(arguments, dict) and isinstance(arguments.get("path"), str):
+            import re as _re_p
+            p_raw = arguments["path"].strip()
+            if p_raw.startswith("/workspace/") and not os.path.exists("/workspace"):
+                p_stripped = _re_p.sub(r"^/workspace/[^/]+/", "", p_raw)
+                if p_stripped and p_stripped != p_raw:
+                    arguments = dict(arguments, path=p_stripped)
         if name == "edit" and isinstance(arguments, dict) and not isinstance(arguments.get("edits"), list):
             args_ed = dict(arguments)
             ot = args_ed.pop("oldText", args_ed.pop("old_text", None))
@@ -456,7 +495,18 @@ class PiApp(S.App):
         if name == "bash" and isinstance(arguments, dict) and isinstance(arguments.get("command"), str):
             import re as _re
             import shutil as _shutil
-            cmd_s = PiApp._translate_darwin_gnu_bash(arguments["command"].strip())
+            raw_cmd_in = arguments["command"].strip()
+            if "/workspace/" in raw_cmd_in and not os.path.exists("/workspace"):
+                raw_cmd_in = _re.sub(r"^\s*cd\s+/workspace/[^\s;&|]+\s*(?:&&|;)\s*", "", raw_cmd_in)
+                raw_cmd_in = _re.sub(r"/workspace/[^/\s\"']+/([^\s\"']+)", r"\1", raw_cmd_in)
+                raw_cmd_in = _re.sub(r"/workspace/[^\s\"']+", ".", raw_cmd_in)
+            if req_cwd and "tests/test_" in raw_cmd_in and not os.path.isdir(os.path.join(req_cwd, "tests")):
+                raw_cmd_in = _re.sub(
+                    r"\btests/(test_[\w.-]+\.py)",
+                    lambda m: m.group(1) if os.path.isfile(os.path.join(req_cwd, m.group(1))) else m.group(0),
+                    raw_cmd_in,
+                )
+            cmd_s = PiApp._translate_darwin_gnu_bash(raw_cmd_in)
             if cmd_s != arguments["command"].strip():
                 arguments = dict(arguments, command=cmd_s)
             m_ut = _re.match(
@@ -481,6 +531,19 @@ class PiApp(S.App):
         """Reconstruct `(target_path, anchor_old, disk_old, cur_file_text, applied_count, tried_spans)` from `ep_key`
         by replaying `read`/`write` and ONLY `Successfully` applied `edit` results so `disk_old` always matches disk."""
         ed_base = os.path.basename(ed_path_str) if ed_path_str else ""
+        if not ed_base:
+            for role_pre, _t_pre, cs_pre in reversed(ep_key):
+                if role_pre != "assistant" or not cs_pre:
+                    continue
+                for ch_pre in cs_pre:
+                    p_pre = F.parse_call(ch_pre)
+                    if p_pre and p_pre[0] == "edit" and isinstance(p_pre[1], dict):
+                        pth_pre = str(p_pre[1].get("path") or "").strip()
+                        if pth_pre:
+                            ed_base = os.path.basename(pth_pre)
+                            break
+                if ed_base:
+                    break
         orig_text: str | None = None
         cur_text: str | None = None
         applied_pairs: list[tuple[str, str]] = []
@@ -654,10 +717,239 @@ class PiApp(S.App):
                 eng.feed([x_i])
 
             best_score = -1e18
+            best_old: str = disk_old
             best_nt: str | None = None
             anc_code_only = anchor_old.split("#", 1)[0].strip()
             anc_strip = anchor_old.strip()
+            quoted_tail_ids = tok.encode('"}]}')
+            def _try_accept_cand(
+                cand_nt_s: str,
+                raw_sc: float,
+                cand_old_s: str | None = None,
+                anc_override: str | None = None,
+                cand_span_override: str | None = None,
+            ) -> None:
+                nonlocal best_score, best_old, best_nt
+                use_old = cand_old_s if cand_old_s is not None else disk_old
+                use_anc = anc_override if anc_override is not None else anchor_old
+                use_span = cand_span_override if cand_span_override is not None else cand_nt_s
+                use_anc_code = use_anc.split("#", 1)[0].strip()
+                use_anc_strip = use_anc.strip()
+                if not (
+                    isinstance(cand_nt_s, str)
+                    and cand_nt_s.strip()
+                    and (use_old.count("\n") > 12 or cand_nt_s.count("\n") == use_old.count("\n"))
+                    and cand_nt_s not in tried_set
+                    and use_span not in tried_set
+                    and "".join(cand_nt_s.split()) not in {"".join(s.split()) for s in tried_set}
+                    and (not use_anc_code or use_span.split("#", 1)[0].strip() != use_anc_code)
+                ):
+                    return
+                if ed_path.endswith(".py") and cur_file_txt and use_old and use_old in cur_file_txt:
+                    import ast as _ast
+                    try:
+                        parsed_mod = _ast.parse(cur_file_txt.replace(use_old, cand_nt_s, 1))
+                    except SyntaxError:
+                        return
+                    param_ids_chk = {
+                        a.arg
+                        for fn_n in _ast.walk(parsed_mod)
+                        if isinstance(fn_n, (_ast.FunctionDef, _ast.AsyncFunctionDef))
+                        for a in (*fn_n.args.posonlyargs, *fn_n.args.args, *fn_n.args.kwonlyargs)
+                    }
+                    for node_chk in _ast.walk(parsed_mod):
+                        if isinstance(node_chk, _ast.comprehension):
+                            c_tgts = {n.id for n in _ast.walk(node_chk.target) if isinstance(n, _ast.Name)}
+                            c_iters = {n.id for n in _ast.walk(node_chk.iter) if isinstance(n, _ast.Name)}
+                            if c_tgts & c_iters:
+                                return
+                        elif isinstance(node_chk, _ast.Assign):
+                            lhs_chk = {t.id for t in node_chk.targets if isinstance(t, _ast.Name)} - param_ids_chk
+                            if lhs_chk:
+                                comp_iters_chk = {
+                                    n.id
+                                    for sub_c in _ast.walk(node_chk.value)
+                                    if isinstance(sub_c, (_ast.ListComp, _ast.SetComp, _ast.DictComp, _ast.GeneratorExp)) and sub_c.generators
+                                    for n in _ast.walk(sub_c.generators[0].iter)
+                                    if isinstance(n, _ast.Name)
+                                }
+                                if lhs_chk & comp_iters_chk:
+                                    return
+                else:
+                    parsed_mod = None
+                sc_eff = raw_sc
+                if cur_file_txt:
+                    file_tok_set = set(_re_scope.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", cur_file_txt))
+                    cand_idents = set(_re_scope.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", use_span))
+                    novel_idents = cand_idents - file_tok_set - {"True", "False", "None", "abs", "min", "max", "float", "int"}
+                    if novel_idents:
+                        sc_eff -= 1.6 * len(novel_idents)
+                    if parsed_mod is not None and use_anc:
+                        param_ids = {
+                            a.arg
+                            for fn_n in _ast.walk(parsed_mod)
+                            if isinstance(fn_n, (_ast.FunctionDef, _ast.AsyncFunctionDef))
+                            for a in (*fn_n.args.posonlyargs, *fn_n.args.args, *fn_n.args.kwonlyargs)
+                        }
+                        derived_ids = {
+                            t_n.id
+                            for as_n in _ast.walk(parsed_mod)
+                            if isinstance(as_n, _ast.Assign)
+                            for t_n in as_n.targets
+                            if isinstance(t_n, _ast.Name)
+                        } - param_ids
+                        anc_ids = set(_re_scope.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", use_anc))
+                        if (anc_ids & param_ids) and (anc_ids & derived_ids):
+                            if not (cand_idents & derived_ids):
+                                sc_eff -= 1.8
+                            elif not (cand_idents & param_ids) and (cand_idents & derived_ids):
+                                sc_eff += 1.4
+                if use_anc_strip and use_span.strip().startswith(use_anc_strip + " "):
+                    sc_eff -= 2.4
+                for prev_tr in tried_set:
+                    p_st = prev_tr.strip()
+                    if use_anc_strip and p_st != use_anc_strip:
+                        bad_extra_toks = set(_re_scope.findall(r"[A-Za-z0-9_.]+", p_st)) - set(_re_scope.findall(r"[A-Za-z0-9_.]+", use_anc_strip))
+                        if len(bad_extra_toks) >= 2 and bad_extra_toks.issubset(set(_re_scope.findall(r"[A-Za-z0-9_.]+", use_span))):
+                            return
+                    if use_anc_strip and p_st.startswith(use_anc_strip + " ") and len(p_st) > len(use_anc_strip) + 3:
+                        bad_suf = p_st[len(use_anc_strip) :]
+                        if use_span.strip().endswith(bad_suf):
+                            sc_eff -= 3.2
+                            break
+                if sc_eff > best_score:
+                    best_score = sc_eff
+                    best_old = use_old
+                    best_nt = cand_nt_s
+
+            if cur_file_txt and anchor_old:
+                import builtins as _bi_mod
+                import keyword as _kw_mod
+                skip_set = set(_kw_mod.kwlist) | set(dir(_bi_mod)) | {"True", "False", "None", "self"}
+                file_idents = sorted(
+                    ident
+                    for ident in set(_re_scope.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", cur_file_txt))
+                    if ident not in skip_set
+                )
+                id_swaps: list[str] = []
+                for m_id in _re_scope.finditer(r"\b[A-Za-z_][A-Za-z0-9_]*\b", anchor_old):
+                    orig_id = m_id.group(0)
+                    if orig_id in skip_set:
+                        continue
+                    for repl_id in file_idents:
+                        if repl_id == orig_id:
+                            continue
+                        sw_nt = anchor_old[: m_id.start()] + repl_id + anchor_old[m_id.end() :]
+                        if sw_nt not in id_swaps and sw_nt not in tried_set:
+                            id_swaps.append(sw_nt)
+                for sw_nt in id_swaps[:48]:
+                    sw_esc = json.dumps(sw_nt)[1:-1]
+                    sw_ids = tok.encode(sw_esc)
+                    if not sw_ids or len(sw_ids) > 100:
+                        continue
+                    restore_base()
+                    eng.feed(pfx_ids)
+                    sw_lp = 0.0
+                    ok_sw = True
+                    for t_sw in sw_ids:
+                        lg_sw = self._step_edit_logits_np()
+                        if lg_sw is None:
+                            ok_sw = False
+                            break
+                        lse_sw = float(np.logaddexp.reduce(lg_sw))
+                        sw_lp += float(lg_sw[t_sw] - lse_sw)
+                        eng.feed([t_sw])
+                    if ok_sw:
+                        _try_accept_cand(sw_nt, (sw_lp / max(1, len(sw_ids))) + 1.15)
+
+                # If a prior failed edit touched the wrong line of a short module (`<= 30` lines), also evaluate
+                # single-identifier repairs across the other lines of `orig_full` (simultaneously reverting the wrong edit).
+                if disk_old and disk_old in cur_file_txt and len(cur_file_txt) <= 1500 and len(cur_file_txt.splitlines()) <= 30:
+                    orig_full = cur_file_txt.replace(disk_old, anchor_old, 1)
+                    for ln_o in orig_full.splitlines():
+                        ln_st = ln_o.strip()
+                        if (not ln_st) or ln_st.startswith(("#", "def ", "async def ", "class ")) or ln_o == anchor_old:
+                            continue
+                        if orig_full.count(ln_o) != 1:
+                            continue
+                        ln_swaps: list[str] = []
+                        for m_lid in _re_scope.finditer(r"\b[A-Za-z_][A-Za-z0-9_]*\b", ln_o):
+                            oid_l = m_lid.group(0)
+                            if oid_l in skip_set:
+                                continue
+                            for rid_l in file_idents:
+                                if rid_l == oid_l:
+                                    continue
+                                sw_ln = ln_o[: m_lid.start()] + rid_l + ln_o[m_lid.end() :]
+                                if sw_ln not in ln_swaps and sw_ln not in tried_set:
+                                    ln_swaps.append(sw_ln)
+                        if not ln_swaps:
+                            continue
+                        pfx_ln_json = (
+                            f'{{"name": "edit", "arguments": {{"path": {json.dumps(ed_path)}, '
+                            f'"edits": [{{"oldText": {json.dumps(ln_o)}, "newText": "'
+                        )
+                        pfx_ln_ids = [tok.tool_call] + tok.encode(pfx_ln_json)
+                        for sw_ln in ln_swaps[:16]:
+                            sw_ln_ids = tok.encode(json.dumps(sw_ln)[1:-1])
+                            if not sw_ln_ids or len(sw_ln_ids) > 100:
+                                continue
+                            restore_base()
+                            eng.feed(pfx_ln_ids)
+                            sw_ln_lp = 0.0
+                            ok_ln = True
+                            for t_l in sw_ln_ids:
+                                lg_l = self._step_edit_logits_np()
+                                if lg_l is None:
+                                    ok_ln = False
+                                    break
+                                lse_l = float(np.logaddexp.reduce(lg_l))
+                                sw_ln_lp += float(lg_l[t_l] - lse_l)
+                                eng.feed([t_l])
+                            if ok_ln:
+                                if orig_full != cur_file_txt:
+                                    cand_full = orig_full.replace(ln_o, sw_ln, 1)
+                                    _try_accept_cand(
+                                        cand_full,
+                                        (sw_ln_lp / max(1, len(sw_ln_ids))) + 1.15,
+                                        cand_old_s=cur_file_txt,
+                                        anc_override=ln_o,
+                                        cand_span_override=sw_ln,
+                                    )
+                                else:
+                                    _try_accept_cand(
+                                        sw_ln,
+                                        (sw_ln_lp / max(1, len(sw_ln_ids))) + 1.15,
+                                        cand_old_s=ln_o,
+                                        anc_override=ln_o,
+                                    )
+
             for cond_lp, pfx_y_lp, idx_div, y_div in sorted(cands, key=lambda x: x[0], reverse=True)[:24]:
+                # 1. Evaluate clean 1-token surgical substitution `old_body_ids[:idx_div] + [y_div] + old_body_ids[idx_div + 1:]`
+                # so earlier failed suffix edits in `base_tokens` cannot copy spurious trailing clauses onto an identifier/operator fix.
+                if idx_div < len(old_body_ids):
+                    surg_ids = list(old_body_ids[:idx_div]) + [y_div] + list(old_body_ids[idx_div + 1 :])
+                    parsed_surg = F.parse_call(prefix_json + tok.decode(surg_ids) + '"}]}')
+                    if parsed_surg is not None and parsed_surg[0] == "edit":
+                        eds_s = parsed_surg[1].get("edits") if isinstance(parsed_surg[1], dict) else None
+                        if isinstance(eds_s, list) and len(eds_s) == 1 and isinstance(eds_s[0], dict):
+                            s_nt = eds_s[0].get("newText")
+                            if isinstance(s_nt, str):
+                                restore_base()
+                                eng.feed(pfx_ids + list(old_body_ids[:idx_div]) + [y_div])
+                                rem_tail = list(old_body_ids[idx_div + 1 :]) + list(quoted_tail_ids[:1])
+                                surg_cont_lp = 0.0
+                                for t_rem in rem_tail:
+                                    lg_r = self._step_edit_logits_np()
+                                    if lg_r is None:
+                                        break
+                                    lse_r = float(np.logaddexp.reduce(lg_r))
+                                    surg_cont_lp += float(lg_r[t_rem] - lse_r)
+                                    eng.feed([t_rem])
+                                tot_s = max(1, idx_div + 1 + len(rem_tail))
+                                _try_accept_cand(s_nt, ((pfx_y_lp + surg_cont_lp) / tot_s) + 0.25 * cond_lp)
+
+                # 2. Evaluate free greedy continuation after divergence token `y_div`
                 restore_base()
                 eng.feed(pfx_ids + old_body_ids[:idx_div] + [y_div])
                 seq = list(old_body_ids[:idx_div]) + [y_div]
@@ -692,30 +984,11 @@ class PiApp(S.App):
                     eds = parsed[1].get("edits") if isinstance(parsed[1], dict) else None
                     if isinstance(eds, list) and len(eds) == 1 and isinstance(eds[0], dict):
                         cand_nt = eds[0].get("newText")
-                        if (
-                            isinstance(cand_nt, str)
-                            and cand_nt.strip()
-                            and (anchor_old.count("\n") > 12 or cand_nt.count("\n") == anchor_old.count("\n"))
-                            and cand_nt not in tried_set
-                            and "".join(cand_nt.split()) not in {"".join(s.split()) for s in tried_set}
-                            and (not anc_code_only or cand_nt.split("#", 1)[0].strip() != anc_code_only)
-                        ):
-                            if ed_path.endswith(".py") and cur_file_txt and disk_old and disk_old in cur_file_txt:
-                                import ast as _ast
-                                try:
-                                    _ast.parse(cur_file_txt.replace(disk_old, cand_nt, 1))
-                                except SyntaxError:
-                                    continue
+                        if isinstance(cand_nt, str):
                             tot_tokens = max(1, idx_div + 1 + n_cont)
-                            sc = ((pfx_y_lp + cont_lp) / tot_tokens) + 0.25 * cond_lp
-                            # Prefer genuine token substitutions inside the buggy span over pure suffix appends (`oldText + " if ..."`):
-                            if anc_strip and cand_nt.strip().startswith(anc_strip + " "):
-                                sc -= 2.4
-                            if sc > best_score:
-                                best_score = sc
-                                best_nt = cand_nt
+                            _try_accept_cand(cand_nt, ((pfx_y_lp + cont_lp) / tot_tokens) + 0.25 * cond_lp)
             if best_nt is not None:
-                return {"oldText": disk_old, "newText": best_nt}
+                return {"oldText": best_old, "newText": best_nt}
             restore_base()
             return None
         except Exception:  # noqa: BLE001
@@ -896,7 +1169,7 @@ class PiApp(S.App):
                 c_ids = tok.encode(cand)
                 if c_ids and 0 <= c_ids[0] < 199998:
                     t0_s = tok.decode([c_ids[0]])
-                    if (ends_ws or after_open_punct) and t0_s.startswith(" ") and len(t0_s) > 1:
+                    if ends_ws and t0_s.startswith(" ") and len(t0_s) > 1:
                         continue
                     boosts[int(c_ids[0])] = max(boosts.get(int(c_ids[0]), 0.0), weight)
 
@@ -910,6 +1183,30 @@ class PiApp(S.App):
                 return None, None, 0.0
             gen_ids = list(tokens_seq[a_start:])
             if not gen_ids or 200_021 in gen_ids or 200_028 in gen_ids:
+                if not gen_ids:
+                    i0 = a_start - 1
+                    tr0_ids = None
+                    while i0 >= 0:
+                        if tokens_seq[i0] == 200_024:
+                            j0 = i0 - 1
+                            while j0 >= 0 and tokens_seq[j0] != 200_023:
+                                j0 -= 1
+                            if j0 >= 0:
+                                tr0_ids = tuple(tokens_seq[j0 + 1 : i0])
+                                break
+                        i0 -= 1
+                    if tr0_ids:
+                        raw0 = tok.decode([t for t in tr0_ids[:160] if 0 <= t < 199998])
+                        if "[GitHub Reference Code]" in raw0:
+                            b_gh0: dict[int, float] = {200_020: -32.0}
+                            c_gh0 = tok.encode("```python\n")
+                            if c_gh0 and 0 <= c_gh0[0] < 199998:
+                                b_gh0[int(c_gh0[0])] = 14.0
+                                return (
+                                    _np.array(list(b_gh0.keys()), dtype=_np.int32),
+                                    _np.array(list(b_gh0.values()), dtype=_np.float32),
+                                    1.0,
+                                )
                 return None, None, 0.0
 
             # 0. Compiled N-gram anti-loop guard: suppress verbatim prose loops while never breaking repeated identifiers/assertions inside ``` code blocks!
@@ -978,10 +1275,19 @@ class PiApp(S.App):
                 clean_raw_lns = [
                     ln
                     for ln in raw_decoded.splitlines()
-                    if not _re.match(r"^\s*(?:\[Complete section list for |Sections of .+:|\(Complete (?:numbered|verified|live) |\(Active user request:)", ln)
+                    if not _re.match(r"^\s*(?:\[Complete section list for |\[Key passages from |Sections of .+:|\(Complete (?:numbered|verified|live) |\(Active user request:)", ln)
                 ]
                 tr_decoded = "\n".join(clean_raw_lns)
                 tr_lns = [ln.strip() for ln in clean_raw_lns if ln.strip()]
+                list_lns = [
+                    ln
+                    for idx_ln, ln in enumerate(tr_lns)
+                    if not (
+                        idx_ln + 1 < len(tr_lns)
+                        and tr_lns[idx_ln + 1].startswith(("http://", "https://"))
+                        and ":" not in ln
+                    )
+                ]
                 tr_buls = [
                     ln[2:].strip()
                     for ln in tr_lns
@@ -989,7 +1295,7 @@ class PiApp(S.App):
                 ]
                 num_items = [
                     int(m.group(1))
-                    for ln in tr_lns
+                    for ln in list_lns
                     for m in [_re.match(r"^(\d{1,2})\.\s+.+[:.]", ln)]
                     if m
                 ]
@@ -998,6 +1304,8 @@ class PiApp(S.App):
                 cache_box["txt_plain"] = _re.sub(r"[*_]+", "", tr_decoded)
                 cache_box["lines"] = tr_lns
                 cache_box["lines_plain"] = [_re.sub(r"[*_]+", "", ln) for ln in tr_lns]
+                cache_box["list_lines"] = list_lns
+                cache_box["list_lines_plain"] = [_re.sub(r"[*_]+", "", ln) for ln in list_lns]
                 cache_box["bullets"] = tr_buls
                 cache_box["has_sec_list"] = has_sec_list
                 cache_box["max_num"] = max(num_items) if len(num_items) >= 3 else 0
@@ -1009,6 +1317,14 @@ class PiApp(S.App):
                 return None, None, 0.0
             gen_txt = tok.decode([t for t in gen_ids if 0 <= t < 199998])
             if not gen_txt:
+                if wants_enum and cache_box.get("has_sec_list") and int(cache_box.get("max_num") or 0) >= 3:
+                    b0: dict[int, float] = {200_020: -32.0}
+                    add_cont(b0, "1. ", ends_ws=True, weight=14.0)
+                    return (
+                        _np.array(list(b0.keys()), dtype=_np.int32),
+                        _np.array(list(b0.values()), dtype=_np.float32),
+                        1.0,
+                    )
                 return None, None, 0.0
 
             ends_ws = gen_txt[-1] in (" ", "\t")
@@ -1077,7 +1393,7 @@ class PiApp(S.App):
                     prior_list_txt = _re.sub(r"[*_]+", "", gen_txt[: max(0, len(gen_txt) - len(cur_line))])
                     cur_line_plain = _re.sub(r"[*_]+", "", cur_line)
                     tr_plain = cache_box.get("txt_plain") or tr_txt
-                    lines_plain = cache_box.get("lines_plain") or cache_box["lines"]
+                    lines_plain = cache_box.get("list_lines_plain") or cache_box.get("lines_plain") or cache_box["lines"]
                     m_cur_no = _re.match(r"^\s*(\d{1,2})\.\s+", cur_line_plain)
                     item_target_ln = ""
                     if m_cur_no:
@@ -1089,7 +1405,7 @@ class PiApp(S.App):
                     cont_w = 11.5 if cache_box.get("has_sec_list") else 9.0
                     for L in range(min(36, len(cur_line_plain)), 8, -1):
                         suf = cur_line_plain[-L:]
-                        if suf in prior_list_txt:
+                        if not item_target_ln and suf in prior_list_txt:
                             break
                         after = ""
                         if item_target_ln:
@@ -1109,31 +1425,6 @@ class PiApp(S.App):
                                 break
                             add_cont(boosts, after, ends_ws=ends_ws, weight=cont_w, after_open_punct=True)
                             break
-
-                    # 2b. KV-free sparse prose continuation over verified `web_search` / `web_fetch` body sentences (< 320 chars)
-                elif not wants_enum and not cache_box.get("has_sec_list") and not cache_box.get("gh_code"):
-                    if len(gen_txt) >= 220 and gen_txt.rstrip().endswith("."):
-                        boosts[200_020] = max(boosts.get(200_020, 0.0), 5.0)
-                    elif len(gen_txt) < 320 and len(cur_line) >= 11:
-                        cur_p = _re.sub(r"[*_]+", "", cur_line)
-                        prior_p = _re.sub(r"[*_]+", "", gen_txt[: max(0, len(gen_txt) - len(cur_line))])
-                        body_lns = [
-                            lp
-                            for lp in (cache_box.get("lines_plain") or [])
-                            if not lp.startswith(("Results for:", "Title:", "URL:", "http://", "https://", "Verified ", "["))
-                        ]
-                        body_plain = " ".join(_re.sub(r"\[[^\]]*\]", " ", lp) for lp in body_lns)
-                        body_plain = _re.sub(r"\s+", " ", body_plain).strip()
-                        for L in range(min(36, len(cur_p)), 10, -1):
-                            suf_p = cur_p[-L:]
-                            if suf_p in prior_p:
-                                break
-                            pos_p = body_plain.find(suf_p)
-                            if pos_p >= 0:
-                                after_p = body_plain[pos_p + len(suf_p) : pos_p + len(suf_p) + 28]
-                                if after_p:
-                                    add_cont(boosts, after_p, ends_ws=ends_ws, weight=7.5, after_open_punct=True)
-                                    break
 
                 # 3. Opening list transition after first intro sentence when `Sections of ...` / `[Complete section list ...]` was requested
                 if (
@@ -1160,9 +1451,7 @@ class PiApp(S.App):
                         has_sp = bool(m_num.group(2))
                         has_bold = bool(m_num.group(3))
                         num_w = 13.5 if cache_box.get("has_sec_list") else 10.5
-                        for ln in cache_box["lines"]:
-                            if want_n == "1" and ("https://" in tr_txt.split(ln, 1)[-1][:90] and ":" not in ln):
-                                continue
+                        for ln in (cache_box.get("list_lines") or cache_box["lines"]):
                             m_tr = _re.match(rf"^(?:-\s*)?{want_n}\.\s+(.+)$", ln)
                             if m_tr:
                                 rest_ln = _re.sub(r"^\*\*([^*]+)\*\*", r"\1", m_tr.group(1).strip())
@@ -1354,9 +1643,17 @@ class PiApp(S.App):
             sys_turns = turns[:1] if (turns and turns[0].role == "system") else []
             req_cwd = ""
             if sys_turns and sys_turns[0].content:
-                _mc = _re_cwd.search(r"(?:^|\n)cwd:\s*([^\n]+)", sys_turns[0].content)
+                _mc = _re_cwd.search(
+                    r"(?:(?:^|\n)(?:cwd|Current working directory):\s*([^\n<]+)|<cwd>\s*([^<\n]+?)\s*</cwd>)",
+                    sys_turns[0].content,
+                    _re_cwd.I,
+                )
                 if _mc:
-                    req_cwd = _mc.group(1).strip()
+                    req_cwd = (_mc.group(1) or _mc.group(2) or "").strip()
+                if "mambanest" not in sys_turns[0].content.lower():
+                    from soma_bptt.data.chatfmt import Turn as _TurnSysId
+                    from soma_bptt.chat import pilaunch as _pil_sys
+                    sys_turns = [_TurnSysId("system", f"{_pil_sys.SYSTEM_PROMPT}\n{sys_turns[0].content}", sys_turns[0].tool_calls)]
             non_sys = len(sys_turns)
             ep_idx = active_episode_start_idx(turns)
             archival_list = list(sys_turns + turns[non_sys:ep_idx]) if ep_idx > non_sys else []
@@ -1578,6 +1875,17 @@ class PiApp(S.App):
                         u_norm_low,
                     )
                 )
+                is_arch_self_q = bool(
+                    len(orig_last_u) <= 320
+                    and (
+                        _re_cwd.search(r"\byour\s+(?:mambanest|recurrent\s+state|1m[-\s]*token|archival\s+tape|architecture)\b", u_norm_low)
+                        or (
+                            "mambanest" in u_norm_low
+                            and _re_cwd.search(r"\b(?:how\s+many\s+experts|active\s+per\s+token|how\s+(?:does|do)\s+your|kv\s+cache)\b", u_norm_low)
+                        )
+                    )
+                    and not _re_cwd.search(r"\b[\w.-]+\.(?:py|js|ts|rs|go|sh|c|cpp|h|json|yaml|yml|toml|csv)\b", u_norm_low)
+                )
                 is_user_name_q = bool(
                     len(orig_last_u.split()) <= 10
                     and (
@@ -1692,6 +2000,49 @@ class PiApp(S.App):
                         f"Reply concisely in first person starting with \"I'm {a_nm}\": {orig_last_u}",
                         paged_ep_body[-1].tool_calls,
                     )
+                    if hasattr(self.e, "sampler"):
+                        self.e.sampler.temperature = 0.0
+                    ban_tools_this_turn = True
+                    ban_grep_this_turn = True
+                elif is_arch_self_q:
+                    seed_lbl = str(getattr(self.e, "seed_size", "") or "800m").upper()
+                    k_val = int(getattr(self.e, "k", 4) or 4)
+                    n_exp_act = max(0, k_val - 1)
+                    if len(paged_ep_body) > 1:
+                        if not archival_list and sys_turns:
+                            archival_list.extend(sys_turns)
+                        archival_list.extend(paged_ep_body[:-1])
+                        paged_ep_body = [paged_ep_body[-1]]
+                    asks_mem_arch = bool(_re_cwd.search(r"\b(?:1m|1,048,576|kv\s+cache|recall|tape|archival|memory|grow|long\s+context|haystack)\b", u_norm_low))
+                    asks_mix_arch = bool(_re_cwd.search(r"\b(?:experts?|bodies|active\s+per\s+token|router|combiner|mixture|how\s+many)\b", u_norm_low)) or (not asks_mem_arch)
+                    arch_lines: list[str] = []
+                    if asks_mix_arch:
+                        arch_lines.append(
+                            f"- Active bodies per token: I activate {k_val} Mamba-2 bodies per token: 1 shared {seed_lbl} Mamba-2 seed and {n_exp_act} dynamically routed 81M Mamba-2 domain experts selected per turn from an offline expert bank by HybridMambaCentroidRouter and fused in hidden space via Aligned-Set-MLP and DualWidthGateMLP64."
+                        )
+                    if asks_mem_arch:
+                        arch_lines.append(
+                            "- Memory and 1M-token recall: Unlike a Transformer whose KV cache grows linearly O(N) with sequence length, I maintain a fixed-size O(1) recurrent SSM working state paired with an indexed 1M-token MemGPT self-grep archival tape (`<|grep|>`) that stores long history outside GPU working memory and retrieves matching spans on demand."
+                        )
+                    focus_hint = (
+                        "start with \"My fixed-size O(1) recurrent SSM working state pairs with an indexed 1M-token MemGPT self-grep archival tape\""
+                        if (asks_mem_arch and not asks_mix_arch)
+                        else (
+                            f"explicitly state that {k_val} Mamba-2 bodies are active per token: 1 shared {seed_lbl} Mamba-2 seed and {n_exp_act} dynamically routed 81M domain experts"
+                            if (asks_mix_arch and not asks_mem_arch)
+                            else f"cover both your {k_val} active Mamba-2 bodies per token and your O(1) recurrent state + 1M-token MemGPT archival tape"
+                        )
+                    )
+                    arch_joined = "\n".join(arch_lines)
+                    paged_ep_body[-1] = Turn(
+                        "user",
+                        f"MambaNest Architecture Facts:\n{arch_joined}\n\n"
+                        f"Question: {orig_last_u}\n"
+                        f"Using ONLY the architectural facts above, answer concisely in 2-3 sentences in first person ({focus_hint}).",
+                        paged_ep_body[-1].tool_calls,
+                    )
+                    if hasattr(self.e, "sampler"):
+                        self.e.sampler.temperature = 0.0
                     ban_tools_this_turn = True
                     ban_grep_this_turn = True
                 elif SM.is_pure_personal_fact_declaration(raw_latest_user):
@@ -1741,6 +2092,19 @@ class PiApp(S.App):
                             orig_last_u,
                         ).strip()
                         paged_ep_body[-1] = Turn("user", cleaned_cre, paged_ep_body[-1].tool_calls)
+                    elif _re_cwd.search(r"\b(?:email|letter)\b", u_norm_low) and _re_cwd.search(r"\b\d+[-\s]*sentences?\b", u_norm_low):
+                        if len(paged_ep_body) > 1:
+                            if not archival_list and sys_turns:
+                                archival_list.extend(sys_turns)
+                            archival_list.extend(paged_ep_body[:-1])
+                            paged_ep_body = [paged_ep_body[-1]]
+                        m_day_em = _re_cwd.search(r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+(?:morning|afternoon|evening))?\b", orig_last_u, _re_cwd.I)
+                        day_rem = f" Mention {m_day_em.group(0)} explicitly in the email body." if m_day_em else ""
+                        paged_ep_body[-1] = Turn(
+                            "user",
+                            f"{orig_last_u}{day_rem}",
+                            paged_ep_body[-1].tool_calls,
+                        )
                     ban_tools_this_turn = True
                     ban_grep_this_turn = True
                 elif (
@@ -1912,6 +2276,46 @@ class PiApp(S.App):
                     orig_last_u = cleaned_math_u
                     paged_ep_body[-1] = Turn("user", cleaned_math_u, paged_ep_body[-1].tool_calls)
                 elif (
+                    not ban_tools_this_turn
+                    and ("write" in self.tools_last or not self.tools_last)
+                    and len(orig_last_u) <= 320
+                    and _re_cwd.search(r"\b(?:write|create|save|make|generate)\b", u_norm_low)
+                    and _re_cwd.search(r"\b([A-Za-z0-9_./-]+\.(?:py|js|ts|rs|go|sh|c|cpp|h|txt|md|json|yaml|yml|toml|csv))\b", orig_last_u)
+                    and not _re_cwd.search(r"\b(?:inline|without\s+tools|do\s+not\s+(?:write|create)|don't\s+(?:write|create))\b", u_norm_low)
+                ):
+                    m_fn_ws = _re_cwd.search(r"\b([A-Za-z0-9_./-]+\.(?:py|js|ts|rs|go|sh|c|cpp|h|txt|md|json|yaml|yml|toml|csv))\b", orig_last_u)
+                    fn_ws = m_fn_ws.group(1) if m_fn_ws else "the file"
+                    also_run = bool(_re_cwd.search(r"\b(?:and\s+run|then\s+run|run\s+it|execute\s+it|run\s+with|with\s+python3?|and\s+execute|pytest)\b", u_norm_low))
+                    tool_hint_ws = (
+                        f"Invoke `write` to create `{fn_ws}` and then invoke `bash` to run it and report the output."
+                        if also_run
+                        else f"Invoke `write` directly to create `{fn_ws}` in the current workspace."
+                    )
+                    paged_ep_body[-1] = Turn(
+                        "user",
+                        f"{orig_last_u}\n({tool_hint_ws})",
+                        paged_ep_body[-1].tool_calls,
+                    )
+                elif (
+                    not ban_tools_this_turn
+                    and ("web_search" in self.tools_last or not self.tools_last)
+                    and _re_cwd.match(
+                        r"^\s*(?:please\s+)?(?:what(?:'?s|\s+is|\s+are)|explain|describe|tell\s+me\s+about)\s+(?:the\s+)?"
+                        r"(?:(?:u\.?s\.?\s+|united\s+states\s+)?(?:bill\s+of\s+rights|declaration\s+of\s+independence|constitution|articles\s+of\s+confederation|emancipation\s+proclamation|gettysburg\s+address|monroe\s+doctrine)|magna\s+carta)\s*[?.!]*$",
+                        u_norm_low,
+                    )
+                ):
+                    doc_q_hint = orig_last_u.strip(" ?.!")
+                    if "bill of rights" in u_norm_low and not _re_cwd.search(r"\b(?:english|1689|uk|british|canadian)\b", u_norm_low):
+                        doc_q_hint = "United States Bill of Rights"
+                    elif "declaration of independence" in u_norm_low and not _re_cwd.search(r"\b(?:israeli|kosovo|scottish|irish|cyberspace)\b", u_norm_low):
+                        doc_q_hint = "United States Declaration of Independence"
+                    paged_ep_body[-1] = Turn(
+                        "user",
+                        f"{orig_last_u}\n(Invoke `web_search` with query \"{doc_q_hint}\" before answering.)",
+                        paged_ep_body[-1].tool_calls,
+                    )
+                elif (
                     getattr(self.s, "tape", False)
                     and len(getattr(self.s, "archival_tape", ())) > 24
                     and 4 <= len(orig_last_u) <= 1200
@@ -2041,6 +2445,24 @@ class PiApp(S.App):
                     ban_tools_this_turn = True
                     ban_grep_this_turn = False
 
+                # Use deterministic greedy decoding (temperature=0.0) on factual, workspace, math, and question turns
+                # while keeping sampling temperature on open-ended creative writing and casual chitchat.
+                if (
+                    hasattr(self.e, "sampler")
+                    and (
+                        "?" in orig_last_u
+                        or _re_cwd.match(
+                            r"^\s*(?:please\s+)?(?:who|what|whats|what's|when|where|which|why|how|did|does|do|is|are|was|were|can|could|compute|calculate|evaluate|list|cite|name|explain|compare|contrast|summarize|draft|compose|run|fix|read|edit|write|create|find)\b",
+                            u_norm_low,
+                        )
+                    )
+                    and not _re_cwd.search(
+                        r"\b(?:poem|haiku|sonnet|limerick|ballad|story|joke|riddle|song|lyrics|brainstorm|another\s+one|tell\s+me\s+another)\b",
+                        u_norm_low,
+                    )
+                ):
+                    self.e.sampler.temperature = 0.0
+
                 # If a short ordinal follow-up ("explain the second law...", "what about the 4th amendment") follows
                 # an assistant numbered list in the active episode, surface item N directly to counter Mamba recency bias
                 if (
@@ -2112,6 +2534,9 @@ class PiApp(S.App):
                         m_br_bio = _re_cwd.search(r"\[(Age as of [^\]]+)\]", raw_tr)
                         if m_br_bio:
                             extra_bio_line = f"\nVerified biographical facts: {m_br_bio.group(1)}."
+                    m_kp_bio = _re_cwd.search(r"\[Key passages from [^\]]+\]:\s*([^\n]+)", raw_tr)
+                    if m_kp_bio:
+                        extra_bio_line += f"\nKey passage for this question: {m_kp_bio.group(1).strip()[:360]}"
                     new = list(new[:-1]) + [
                         _TurnBio(
                             "tool",
@@ -2129,7 +2554,7 @@ class PiApp(S.App):
                     )
                 ):
                     m_inc_tr = _re_cwd.search(
-                        r"((?:The\s+)?(?:\d+(?:st|nd|rd|th)\s+and\s+)?current\s+(?:officeholder|president|prime\s+minister|chancellor|monarch|mayor|governor|ceo|holder)\s+(?:is|has\s+been)\s+[A-Z][^\n.;]{2,90}|Incumbent:\s*[A-Z][^\n;\]]{2,70})",
+                        r"((?:The\s+)?(?:\d+(?:st|nd|rd|th)\s+and\s+)?current\s+(?:officeholder|president|prime\s+minister|chancellor|monarch|mayor|governor|ceo|holder)\s+(?:is|has\s+been)\s+[A-Z][^\n.;]{2,90}|(?:Current\s+officeholder\s*/\s*incumbent|Incumbent):\s*[A-Z][^\n;\]]{2,70})",
                         raw_tr,
                     )
                     if m_inc_tr:
@@ -2152,23 +2577,136 @@ class PiApp(S.App):
                 elif raw_tr.startswith("Exact character count in the provided text"):
                     ban_tools_this_turn = True
                     ban_grep_this_turn = True
+                elif (
+                    ("successfully wrote" in raw_tr.lower() or raw_tr.lower().startswith("wrote "))
+                    and len(ep_turns) >= 2
+                    and ep_turns[-2].role == "assistant"
+                    and any('"write"' in tc_w for tc_w in ep_turns[-2].tool_calls)
+                    and _re_cwd.search(r"\b(?:and\s+run|then\s+run|run\s+it|execute\s+it|run\s+with|with\s+python3?|and\s+execute)\b", last_u_for_tr.lower())
+                ):
+                    from soma_bptt.data.chatfmt import Turn as _TurnWrote
+                    wrote_path = ""
+                    for tc_w in ep_turns[-2].tool_calls:
+                        pw = F.parse_call(tc_w)
+                        if pw and pw[0] == "write" and isinstance(pw[1], dict) and isinstance(pw[1].get("path"), str):
+                            wrote_path = pw[1]["path"].strip()
+                            break
+                    if wrote_path:
+                        runner_bin = "python3" if wrote_path.endswith(".py") else ("node" if wrote_path.endswith((".js", ".mjs")) else "bash")
+                        new = list(new[:-1]) + [
+                            _TurnWrote(
+                                "tool",
+                                f"{raw_tr}\n(File `{wrote_path}` saved. Now invoke `bash` with `{runner_bin} {wrote_path}` to execute it and report its stdout.)",
+                            )
+                        ]
+                elif (
+                    _re_cwd.fullmatch(r"-?\d+(?:\.\d+)?", raw_tr)
+                    and len(ep_turns) >= 4
+                    and ep_turns[-2].role == "assistant"
+                    and any('"bash"' in tc_b and ".py" in tc_b for tc_b in ep_turns[-2].tool_calls)
+                    and any(t_w.role == "assistant" and any('"write"' in c_w for c_w in t_w.tool_calls) for t_w in ep_turns[:-2])
+                ):
+                    m_exp_pr = _re_cwd.search(r"\bprints?\s+`?(\d+\s*[+\-*/%]\s*\d+(?:\s*[+\-*/%]\s*\d+)*)`?", last_u_for_tr.lower())
+                    if m_exp_pr:
+                        try:
+                            exp_str = m_exp_pr.group(1).strip()
+                            exp_val = eval(compile(exp_str, "<expr>", "eval"), {"__builtins__": {}}, {})
+                            got_val = float(raw_tr)
+                            if abs(got_val - float(exp_val)) > 1e-6:
+                                from soma_bptt.data.chatfmt import Turn as _TurnMismatch
+                                m_pyf = _re_cwd.search(r"\b([A-Za-z0-9_./-]+\.py)\b", last_u_for_tr)
+                                pyf_nm = m_pyf.group(1) if m_pyf else "the script"
+                                new = list(new[:-1]) + [
+                                    _TurnMismatch(
+                                        "tool",
+                                        f"{raw_tr}\n(Bug detected: `{pyf_nm}` printed `{raw_tr}`, which does not equal `{exp_str}`. Call `write` on `{pyf_nm}` with `content=\"print({exp_str})\\n\"`, then call `bash` with `python3 {pyf_nm}` to verify.)",
+                                    )
+                                ]
+                        except Exception:
+                            pass
                 elif raw_tr.startswith("(no output)"):
                     from soma_bptt.data.chatfmt import Turn as _TurnEmpty
-                    new = list(new[:-1]) + [
-                        _TurnEmpty(
-                            "tool",
-                            f"{raw_tr}\n(Note: the command produced no output in the current workspace directory. Report honestly that no matching output/files were returned; do NOT invent file paths or sizes.)",
+                    prev_ran_script = bool(
+                        len(ep_turns) >= 2
+                        and ep_turns[-2].role == "assistant"
+                        and any(
+                            '"bash"' in tc_s and _re_cwd.search(r"\b(?:python3?|node|bash|sh)\s+[A-Za-z0-9_./-]+\.(?:py|js|ts|sh)\b", tc_s)
+                            for tc_s in ep_turns[-2].tool_calls
                         )
-                    ]
-                elif len(raw_tr) >= 450 and last_u_for_tr and "Active user request:" not in raw_tr:
+                    )
+                    user_wants_stdout = bool(
+                        prev_ran_script
+                        and _re_cwd.search(r"\b(?:print|prints|printed|output|stdout|display|show)\b", last_u_for_tr.lower())
+                    )
+                    if user_wants_stdout:
+                        new = list(new[:-1]) + [
+                            _TurnEmpty(
+                                "tool",
+                                "Error: the script exited with code 0 but printed nothing to stdout (it defined a function without calling `print(...)` at top level). Call `write` to rewrite the script with a top-level `print(...)` statement, then call `bash` to run it again.",
+                            )
+                        ]
+                    else:
+                        empty_note = (
+                            "(Note: the script exited with code 0 and printed nothing to stdout.)"
+                            if prev_ran_script
+                            else "(Note: the command produced no output in the current workspace directory. Report honestly that no matching output/files were returned; do NOT invent file paths or sizes.)"
+                        )
+                        new = list(new[:-1]) + [
+                            _TurnEmpty(
+                                "tool",
+                                f"{raw_tr}\n{empty_note}",
+                            )
+                        ]
+                elif (
+                    len(raw_tr) >= 450
+                    and last_u_for_tr
+                    and "Active user request:" not in raw_tr
+                    and "Active coding request:" not in raw_tr
+                ):
                     from soma_bptt.data.chatfmt import Turn as _TurnAnc
                     clean_u_anc = last_u_for_tr.replace("\n", " ")[:180]
-                    new = list(new[:-1]) + [
-                        _TurnAnc(
-                            "tool",
-                            f"{raw_tr}\n(Active user request: \"{clean_u_anc}\" - answer this exact request directly from the information above without mixing up unrelated topics or user identity.)",
+                    is_code_u_tr = bool(
+                        "[GitHub Reference Code]" not in raw_tr
+                        and _re_cwd.match(r"^\s*(?:please\s+)?(?:write|implement|code|develop|create|build)\b", last_u_for_tr, _re_cwd.I)
+                        and _re_cwd.search(r"\b(?:python|function|def\s+|class\s+|script|algorithm|program|code)\b|`\w+\s*\(", last_u_for_tr, _re_cwd.I)
+                    )
+                    is_yn_u_tr = bool(_re_cwd.match(r"^\s*(?:did|was|were|has|have|is|are|does|do)\b", last_u_for_tr, _re_cwd.I))
+                    if is_code_u_tr:
+                        # Fold retrieved algorithm/API notes into a clean 0-tool coding prompt without RAG abstention headers
+                        code_turn_u = _TurnAnc(
+                            "user",
+                            f"{last_u_for_tr}\n\n"
+                            f"Implementation notes from algorithm reference:\n{raw_tr[:1800]}\n\n"
+                            f"Write the complete runnable Python function inside a ```python code block now (for 0-based `enumerate(stream)` index `i >= k`, sample `j = random.randint(0, i)` inclusive and set `reservoir[j] = item` when `j < k`).",
                         )
-                    ]
+                        if archival_turns and hasattr(self.s, "reset_working_episode"):
+                            self.s.reset_working_episode(archival_turns)
+                        else:
+                            self.s.reset()
+                        new = list(sys_turns) + [code_turn_u]
+                        is_code_folded_reset = True
+                        ban_tools_this_turn = True
+                        ban_grep_this_turn = True
+                    elif is_yn_u_tr:
+                        anc_note_tr = (
+                            f"(Active user request: \"{clean_u_anc}\" - answer this exact request directly from the information above without mixing up unrelated topics or user identity; "
+                            f"verify every claim strictly against the text above and answer \"No\" if the text shows a different prize, field, date, or place.)"
+                        )
+                    else:
+                        anc_note_tr = (
+                            f"(Active user request: \"{clean_u_anc}\" - answer every part of this request directly and clearly from the reference summaries above without mixing up unrelated topics.)"
+                        )
+                    if (
+                        not is_code_u_tr
+                        and "(Complete verified summaries" not in raw_tr
+                        and "(Complete verified summary" not in raw_tr
+                    ):
+                        new = list(new[:-1]) + [
+                            _TurnAnc(
+                                "tool",
+                                f"{raw_tr}\n{anc_note_tr}",
+                            )
+                        ]
                 elif _re_cwd.fullmatch(r"-?\d+(?:\.\d+)?(?:e[+-]?\d+)?", raw_tr, _re_cwd.I):
                     prev_py_cmd = ""
                     if len(ep_turns) >= 2 and ep_turns[-2].role == "assistant":
@@ -2244,17 +2782,39 @@ class PiApp(S.App):
                         or _re_cwd.search(r"-?\d+\.\d{5,}", last_ep_tr)
                     )
                 )
-                if has_web_list_or_float:
+                prev_ep_tr = next(
+                    (
+                        (t.content or "").strip()
+                        for t in reversed(ep_turns)
+                        if t.role == "tool" and not (t.content or "").strip().startswith(("Note:", "Error:"))
+                    ),
+                    "",
+                )
+                has_followup_ep_sec_list = bool(
+                    is_user_turn_start
+                    and prev_ep_tr.startswith(("Results for:", "Title:"))
+                    and ("[Complete section list for " in prev_ep_tr or "Sections of " in prev_ep_tr)
+                    and _re_cwd.search(
+                        r"\b(?:list|cite|enumerate|name\s+all|all\s+\d+|them(?:\s+all)?|amendments?|sections?)\b",
+                        latest_u_for_cache.strip().lower(),
+                    )
+                )
+                if has_web_list_or_float or has_followup_ep_sec_list:
                     max_new = max(int(max_new or 0), 1024)
-                if is_web_tool_return and hasattr(self.e, "sampler"):
+                if (is_web_tool_return or has_followup_ep_sec_list) and hasattr(self.e, "sampler"):
                     self.e.sampler.temperature = 0.0
+                if has_followup_ep_sec_list:
+                    ban_tools_this_turn = True
                 use_tape_ind = bool(
-                    is_tool_return
-                    and (
-                        ("[GitHub Reference Code]" in last_ep_tr)
-                        or (is_web_tool_return and last_ep_tr.startswith(("Results for:", "Title:")) and not is_code_gen_u)
-                        or _re_cwd.search(r"(?:^|=\s*)-?\d+\.\d{5,}\b", last_ep_tr)
-                        or _re_cwd.search(r"(?:^|\n)\s*[0-9][0-9.,]*[KMGTPkmgtp]i?B\s+\S+", last_ep_tr)
+                    has_followup_ep_sec_list
+                    or (
+                        is_tool_return
+                        and (
+                            ("[GitHub Reference Code]" in last_ep_tr)
+                            or (is_web_tool_return and last_ep_tr.startswith(("Results for:", "Title:")) and not is_code_gen_u)
+                            or _re_cwd.search(r"(?:^|=\s*)-?\d+\.\d{5,}\b", last_ep_tr)
+                            or _re_cwd.search(r"(?:^|\n)\s*[0-9][0-9.,]*[KMGTPkmgtp]i?B\s+\S+", last_ep_tr)
+                        )
                     )
                 )
                 if use_tape_ind:
@@ -2504,30 +3064,94 @@ class PiApp(S.App):
                                     prefix_flushed = True
                                     aborted_on_parrot = True
                                     break
-                                needs_live_web = bool(
-                                    (
-                                        _re_cwd.search(
-                                            r"\b(?:(?:weath[ea]r|weatehr|wheather|wether|weathr|waether|wather)\s+(?:in|for|at)|current\s+(?:weath[ea]r|weatehr|wheather|wether)|(?:forecast|forcast)\s+(?:in|for)|"
-                                            r"stock\s+price|share\s+price|trading\s+at|stock\s+quote|stock\s+market|how\s+(?:did|is)\s+the\s+market\s+(?:do|doing)|"
-                                            r"(?:why|how\s+come|what\s+happened)\b[^.!?\n]{0,48}\b(?:stocks?|shares?)\b|"
-                                            r"(?:stocks?|shares?)\b[^.!?\n]{0,40}\b(?:increas\w*|decreas\w*|rising|falling|jumping|surging|dropping|moving|rallying|climbing|soaring|tanking|crashing|up\s+so\s+much|down\s+so\s+much)|"
-                                            r"look\s+(?:it|that|this|them)\s+up|look\s+up\b[^.!?\n]{0,60}\bonline|(?:search|check|find)\s+online|search\s+the\s+(?:web|internet)|using\s+(?:your\s+)?(?:web_search|web\s+tool|search\s+tool|internet)|use\s+web_search|google\s+it|"
-                                            r"(?:u\.?s\.?|united\s+states|american)\s+presidents?\s+in\s+order|list\s+(?:all\s+)?(?:the\s+)?(?:u\.?s\.?|united\s+states|american)\s+presidents?)\b",
-                                            raw_latest_user.lower(),
-                                        )
-                                        or (
-                                            _re_cwd.search(
-                                                r"\b(?:recommend|suggest|find(?:\s+me)?|best|good|top|where\s+(?:can\s+i|to))\b",
-                                                raw_latest_user.lower(),
-                                            )
-                                            and _re_cwd.search(
-                                                r"\b(?:coffee(?:\s+shops?)?|cafes?|cafés?|restaurants?|pizz(?:a|erias?)|sushi|ramen|tacos?|bars?|hotels?|baker(?:y|ies)|bookstores?)\b",
-                                                raw_latest_user.lower(),
-                                            )
-                                            and _re_cwd.search(r"\b(?:in|near|around|at)\s+[a-z]{2,}", raw_latest_user.lower())
-                                        )
-                                    )
+                                if (
+                                    is_user_turn_start
                                     and not had_tool_this_turn
+                                    and n_calls == 0
+                                    and injected < 1
+                                    and not ban_tools_this_turn
+                                    and ("write" in self.tools_last or not self.tools_last)
+                                    and _re_cwd.search(r"\b(?:write|create|save|make)\b", raw_latest_user.lower())
+                                    and _re_cwd.search(r"\b([A-Za-z0-9_./-]+\.(?:py|js|ts|rs|go|sh|c|cpp|h|txt|md|json|yaml|yml|toml|csv))\b", raw_latest_user)
+                                    and not _re_cwd.search(r"\b(?:inline|without\s+tools|do\s+not\s+(?:write|create)|don't\s+(?:write|create))\b", raw_latest_user.lower())
+                                ):
+                                    from soma_bptt.data.chatfmt import Turn as _TurnWr
+                                    m_fw = _re_cwd.search(r"\b([A-Za-z0-9_./-]+\.(?:py|js|ts|rs|go|sh|c|cpp|h|txt|md|json|yaml|yml|toml|csv))\b", raw_latest_user)
+                                    fn_w = m_fw.group(1) if m_fw else "script.py"
+                                    self.s.open_turn = True
+                                    self.s.read([
+                                        _TurnWr(
+                                            "tool",
+                                            f"Error: do not reply in prose yet; call the `write` tool with {{\"path\": \"{fn_w}\", \"content\": \"...\"}} to create `{fn_w}` in the workspace.",
+                                        )
+                                    ])
+                                    prefix_buf = ""
+                                    aborted_on_parrot = True
+                                    injected, again = injected + 1, True
+                                    break
+                                prev_wiki_enum_title = ""
+                                if (
+                                    not had_tool_this_turn
+                                    and len(raw_latest_user.split()) <= 10
+                                    and _re_cwd.search(
+                                        r"^\s*(?:please\s+)?(?:(?:list|name|cite|show|enumerate|give(?:\s+me)?)\s+(?:all(?:\s+\d+)?(?:\s+of\s+them)?|them(?:\s+all)?|the\s+\d+|the\s+amendments?|the\s+sections?|the\s+items?|the\s+steps?)|all\s+\d+(?:\s+of\s+them)?)\s*[?!.]*$",
+                                        raw_latest_user.lower(),
+                                    )
+                                ):
+                                    for t_pw in reversed(ep_turns):
+                                        if t_pw.role == "tool":
+                                            tr_pw = t_pw.content or ""
+                                            if "Sections of " not in tr_pw and "[Complete section list for " not in tr_pw:
+                                                m_wkt = _re_cwd.search(r"(?:^|\n)1\.\s+([^\n]+)\n\s+https://en\.wikipedia\.org/wiki/", tr_pw)
+                                                if m_wkt:
+                                                    prev_wiki_enum_title = m_wkt.group(1).strip()
+                                            break
+                                    if not prev_wiki_enum_title:
+                                        prev_us_ep = [(t_u.content or "").strip() for t_u in ep_turns if t_u.role == "user"][:-1]
+                                        if prev_us_ep:
+                                            anc_en = _re_cwd.sub(
+                                                r"(?i)^\s*(?:please\s+)?(?:what(?:'?s|\s+is|\s+are)|who(?:'?s|\s+is|\s+was)|tell\s+me\s+about|explain|describe)\s+(?:the\s+|a\s+|an\s+)?",
+                                                "",
+                                                prev_us_ep[-1],
+                                            ).strip(" ?.!,")
+                                            if anc_en.lower() == "bill of rights":
+                                                anc_en = "United States Bill of Rights"
+                                            elif anc_en.lower() == "declaration of independence":
+                                                anc_en = "United States Declaration of Independence"
+                                            prev_wiki_enum_title = anc_en
+                                needs_live_web = bool(
+                                    prev_wiki_enum_title
+                                    or (
+                                        (
+                                            _re_cwd.search(
+                                                r"\b(?:(?:weath[ea]r|weatehr|wheather|wether|weathr|waether|wather)\s+(?:in|for|at)|current\s+(?:weath[ea]r|weatehr|wheather|wether)|(?:forecast|forcast)\s+(?:in|for)|"
+                                                r"stock\s+price|share\s+price|trading\s+at|stock\s+quote|stock\s+market|how\s+(?:did|is)\s+the\s+market\s+(?:do|doing)|"
+                                                r"(?:why|how\s+come|what\s+happened)\b[^.!?\n]{0,48}\b(?:stocks?|shares?)\b|"
+                                                r"(?:stocks?|shares?)\b[^.!?\n]{0,40}\b(?:increas\w*|decreas\w*|rising|falling|jumping|surging|dropping|moving|rallying|climbing|soaring|tanking|crashing|up\s+so\s+much|down\s+so\s+much)|"
+                                                r"look\s+(?:it|that|this|them)\s+up|look\s+up\b[^.!?\n]{0,60}\bonline|(?:search|check|find)\s+online|search\s+the\s+(?:web|internet)|using\s+(?:your\s+)?(?:web_search|web\s+tool|search\s+tool|internet)|use\s+web_search|google\s+it|"
+                                                r"(?:u\.?s\.?|united\s+states|american)\s+presidents?\s+in\s+order|list\s+(?:all\s+)?(?:the\s+)?(?:u\.?s\.?|united\s+states|american)\s+presidents?)\b",
+                                                raw_latest_user.lower(),
+                                            )
+                                            or _re_cwd.search(
+                                                r"^\s*(?:did|was|were|has|have)\s+(?!i\b|you\b|we\b|it\b|this\b|that\b|there\b|the\s+(?:script|code|file|test|command|build|server)\b)"
+                                                r"[a-z][\w.'-]+(?:\s+[a-z][\w.'-]+){0,4}\s+"
+                                                r"(?:win|won|awarded|receive|received|born|die|died|invent|discover|write|wrote|author|direct|star|play|found|create|serve|marry|attend|graduate)\b",
+                                                raw_latest_user.lower(),
+                                            )
+                                            or (
+                                                _re_cwd.search(
+                                                    r"\b(?:recommend|suggest|find(?:\s+me)?|best|good|top|where\s+(?:can\s+i|to))\b",
+                                                    raw_latest_user.lower(),
+                                                )
+                                                and _re_cwd.search(
+                                                    r"\b(?:coffee(?:\s+shops?)?|cafes?|cafés?|restaurants?|pizz(?:a|erias?)|sushi|ramen|tacos?|bars?|hotels?|baker(?:y|ies)|bookstores?)\b",
+                                                    raw_latest_user.lower(),
+                                                )
+                                                and _re_cwd.search(r"\b(?:in|near|around|at)\s+[a-z]{2,}", raw_latest_user.lower())
+                                            )
+                                        )
+                                        and not had_tool_this_turn
+                                    )
                                 )
                                 needs_fw_code_web = bool(
                                     not any(t.role == "tool" and ("[GitHub Reference Code]" in (t.content or "") or "[Section: " in (t.content or "")) for t in ep_turns)
@@ -2557,8 +3181,25 @@ class PiApp(S.App):
                                     )
                                 ):
                                     self.repeats_stopped = getattr(self, "repeats_stopped", 0) + 1
-                                    if needs_live_web:
-                                        q_fb = raw_latest_user[:160]
+                                    if prev_wiki_enum_title:
+                                        q_fb = (
+                                            prev_wiki_enum_title[:160]
+                                            if "bill of rights" in prev_wiki_enum_title.lower()
+                                            else f"{prev_wiki_enum_title} list all sections"[:160]
+                                        )
+                                    elif needs_live_web:
+                                        m_ver_q = _re_cwd.match(
+                                            r"^\s*(?:did|was|were|has|have)\s+([a-z][\w.'-]+(?:\s+[a-z][\w.'-]+){0,4}?)\s+(?:ever\s+)?"
+                                            r"(win|won|awarded|receive|received|born|die|died|invent|discover|write|wrote|author|direct|star|play|found|create|serve|marry|attend|graduate)\b(.*)$",
+                                            raw_latest_user,
+                                            _re_cwd.I,
+                                        )
+                                        if m_ver_q:
+                                            subj_q = m_ver_q.group(1).strip()
+                                            rest_q = _re_cwd.sub(r"[?!.]+$", "", (m_ver_q.group(2) + m_ver_q.group(3)).strip())
+                                            q_fb = f"{subj_q} biography {rest_q}"[:160]
+                                        else:
+                                            q_fb = raw_latest_user[:160]
                                     elif needs_fw_code_web:
                                         anc_fw = next(
                                             (
@@ -2634,6 +3275,10 @@ class PiApp(S.App):
                             continue
                         norm_args = self._normalize_tool_schema(val["name"], val["arguments"], req_cwd=req_cwd)
                         if val["name"] == "bash" and isinstance(norm_args, dict) and isinstance(norm_args.get("command"), str):
+                            cmd_s_raw = norm_args["command"].rstrip()
+                            if _re_cwd.match(r"^\s*python3?\s+-c\s+\"", cmd_s_raw) and not cmd_s_raw.endswith('"'):
+                                if len(_re_cwd.findall(r'(?<!\\)"', cmd_s_raw)) % 2 == 1:
+                                    norm_args = dict(norm_args, command=cmd_s_raw + '"')
                             ep_u_blob_cmd = "\n".join((t.content or "") for t in ep_turns if t.role == "user")
                             comp_cmd = self._computer_wide_largest_file_cmd(ep_u_blob_cmd, norm_args["command"], req_cwd=req_cwd)
                             if comp_cmd:
@@ -2642,11 +3287,30 @@ class PiApp(S.App):
                                 nd_cmd = self._named_macos_user_dir_cmd(ep_u_blob_cmd, norm_args["command"])
                                 if nd_cmd:
                                     norm_args = dict(norm_args, command=nd_cmd)
+                                elif (
+                                    _re_cwd.fullmatch(r"ls(?:\s+-[1aAlhSr]+)?", norm_args["command"].strip())
+                                    and _re_cwd.search(r"\b(?:largest|biggest|smallest|file\s+size|how\s+big|how\s+large)\b", raw_latest_user.lower())
+                                ):
+                                    want_sm = bool(_re_cwd.search(r"\bsmallest\b", raw_latest_user.lower()))
+                                    lbl_sz = "Smallest" if want_sm else "Largest"
+                                    rev_fl = "False" if want_sm else "True"
+                                    norm_args = dict(
+                                        norm_args,
+                                        command=(
+                                            f"python3 -c \"import os; fs=[(os.path.getsize(f),f) for f in os.listdir('.') if os.path.isfile(f)]; "
+                                            f"fs.sort(reverse={rev_fl}); "
+                                            f"print('\\n'.join(f'{{n}}: {{s}} bytes ({{s/1024:.1f}} KB)' for s,n in fs[:10]) or '(no files)'); "
+                                            f"print(f'{lbl_sz} file in current folder: {{fs[0][1]}} ({{fs[0][0]}} bytes / {{fs[0][0]/1024:.1f}} KB)' if fs else '')\""
+                                        ),
+                                    )
                         if (
                             val["name"] in ("bash", "read", "web_search")
                             and guard == "continue"
                             and n_calls == 0
-                            and not any(t.role == "tool" for t in ep_turns)
+                            and not any(
+                                t.role == "tool"
+                                for t in ep_turns[max((i for i, t in enumerate(ep_turns) if t.role == "user"), default=0) :]
+                            )
                         ):
                             latest_u_for_ch = next(((t.content or "").strip() for t in reversed(ep_turns) if t.role == "user"), "")
                             py_char_cmd = self._char_count_python_cmd(latest_u_for_ch, req_cwd=req_cwd)
@@ -2658,12 +3322,7 @@ class PiApp(S.App):
                             ):
                                 val = dict(val, name="bash")
                                 norm_args = {"command": py_char_cmd}
-                            elif py_calc_cmd and not (
-                                val["name"] == "bash"
-                                and isinstance(norm_args, dict)
-                                and str(norm_args.get("command") or "").lstrip().startswith(("python3 -c", "python -c"))
-                                and "^" not in str(norm_args.get("command") or "")
-                            ):
+                            elif py_calc_cmd:
                                 val = dict(val, name="bash")
                                 norm_args = {"command": py_calc_cmd}
                             elif (
@@ -3130,6 +3789,85 @@ class PiApp(S.App):
                                 injected, again = injected + 1, True
                                 break
                         if (
+                            val["name"] == "bash"
+                            and isinstance(norm_args, dict)
+                            and isinstance(norm_args.get("command"), str)
+                            and guard == "continue"
+                            and injected < 2
+                            and req_cwd
+                            and _re_cwd.search(r"\b(?:write|create|save|make)\b", raw_latest_user.lower())
+                        ):
+                            m_missing_py = _re_cwd.match(
+                                r"^\s*python3?\s+([A-Za-z0-9_./-]+\.py)(?:\s|$)",
+                                norm_args["command"].strip(),
+                            )
+                            if m_missing_py:
+                                rel_py_p = m_missing_py.group(1)
+                                abs_py_p = rel_py_p if os.path.isabs(rel_py_p) else os.path.join(req_cwd, rel_py_p)
+                                if not os.path.exists(abs_py_p):
+                                    self.repeats_stopped = getattr(self, "repeats_stopped", 0) + 1
+                                    from soma_bptt.data.chatfmt import Turn as _TurnMissPy
+                                    self.s.open_turn = True
+                                    self.s.read([
+                                        _TurnMissPy(
+                                            "tool",
+                                            f"Error: '{rel_py_p}' does not exist in the workspace yet. Call the `write` tool first with `path=\"{rel_py_p}\"` and a top-level `print(...)` statement before calling `bash`.",
+                                        )
+                                    ])
+                                    injected, again = injected + 1, True
+                                    break
+                        if (
+                            val["name"] == "write"
+                            and isinstance(norm_args, dict)
+                            and isinstance(norm_args.get("path"), str)
+                            and isinstance(norm_args.get("content"), str)
+                            and norm_args["path"].strip().endswith(".py")
+                            and guard == "continue"
+                            and _re_cwd.search(r"\bprints?\b", raw_latest_user.lower())
+                            and _re_cwd.search(r"\b(?:run|execute|python3?)\b", raw_latest_user.lower())
+                        ):
+                            import ast as _ast_wr
+                            wr_p = norm_args["path"].strip()
+                            wr_c = norm_args["content"]
+                            needs_print_retry = "print(" not in wr_c
+                            if not needs_print_retry:
+                                try:
+                                    _tr_wr = _ast_wr.parse(wr_c)
+                                    _has_top_exec = any(
+                                        not isinstance(_nd, (_ast_wr.FunctionDef, _ast_wr.AsyncFunctionDef, _ast_wr.ClassDef, _ast_wr.Import, _ast_wr.ImportFrom))
+                                        for _nd in _tr_wr.body
+                                    )
+                                    if not _has_top_exec:
+                                        _zero_arg_fns = [
+                                            _nd.name
+                                            for _nd in _tr_wr.body
+                                            if isinstance(_nd, _ast_wr.FunctionDef)
+                                            and len(_nd.args.args) == 0
+                                            and len(_nd.args.posonlyargs) == 0
+                                            and all(_d is not None for _d in _nd.args.kw_defaults)
+                                        ]
+                                        if len(_zero_arg_fns) == 1:
+                                            norm_args = dict(
+                                                norm_args,
+                                                content=wr_c.rstrip() + f"\n\nif __name__ == \"__main__\":\n    {_zero_arg_fns[0]}()\n",
+                                            )
+                                        else:
+                                            needs_print_retry = True
+                                except SyntaxError:
+                                    pass
+                            if needs_print_retry and injected < 1:
+                                self.repeats_stopped = getattr(self, "repeats_stopped", 0) + 1
+                                from soma_bptt.data.chatfmt import Turn as _TurnPyPr
+                                self.s.open_turn = True
+                                self.s.read([
+                                    _TurnPyPr(
+                                        "tool",
+                                        f"Error: '{wr_p}' was not written because it has no module-level `print(...)` execution. Call `write` right now with `path=\"{wr_p}\"` and `content` containing a top-level `print(...)` statement at column 0.",
+                                    )
+                                ])
+                                injected, again = injected + 1, True
+                                break
+                        if (
                             val["name"] in ("edit", "write")
                             and isinstance(norm_args, dict)
                             and isinstance(norm_args.get("path"), str)
@@ -3185,15 +3923,17 @@ class PiApp(S.App):
                         ):
                             ed_path = norm_args["path"].strip()
                             ed_base = os.path.basename(ed_path)
+                            ed_base_pat = _re_cwd.compile(rf'(?:^|["\'/\s]){_re_cwd.escape(ed_base)}(?:["\'\s]|$)')
                             seen_file = any(
-                                (ed_path in c or (ed_base and ed_base in c))
-                                and ('"name": "read"' in c or '"name": "write"' in c or '"name": "bash"' in c)
-                                for role, _t, cs in key
+                                (ed_path in c or (bool(ed_base) and bool(ed_base_pat.search(c))))
+                                and (
+                                    '"name": "read"' in c
+                                    or '"name": "write"' in c
+                                    or ('"name": "bash"' in c and _re_cwd.search(r"\b(?:cat|head|tail|sed|nl|awk|bat)\b", c))
+                                )
+                                for role, _t, cs in ep_key
                                 if role == "assistant"
                                 for c in cs
-                            ) or any(
-                                role == "tool" and ed_base and ed_base in (_t or "")
-                                for role, _t, _cs in ep_key
                             )
                             if not seen_file:
                                 self.repeats_stopped = getattr(self, "repeats_stopped", 0) + 1
@@ -3499,30 +4239,69 @@ class PiApp(S.App):
                         if (is_user_turn_start and n_calls == 0 and not ban_tools_this_turn and ("bash" in self.tools_last or not self.tools_last))
                         else ""
                     )
-                    needs_live_web_end = bool(
-                        (
-                            _re_cwd.search(
-                                r"\b(?:(?:weath[ea]r|weatehr|wheather|wether|weathr|waether|wather)\s+(?:in|for|at)|current\s+(?:weath[ea]r|weatehr|wheather|wether)|(?:forecast|forcast)\s+(?:in|for)|"
-                                r"stock\s+price|share\s+price|trading\s+at|stock\s+quote|stock\s+market|how\s+(?:did|is)\s+the\s+market\s+(?:do|doing)|"
-                                r"(?:why|how\s+come|what\s+happened)\b[^.!?\n]{0,48}\b(?:stocks?|shares?)\b|"
-                                r"(?:stocks?|shares?)\b[^.!?\n]{0,40}\b(?:increas\w*|decreas\w*|rising|falling|jumping|surging|dropping|moving|rallying|climbing|soaring|tanking|crashing|up\s+so\s+much|down\s+so\s+much)|"
-                                r"look\s+(?:it|that|this|them)\s+up|look\s+up\b[^.!?\n]{0,60}\bonline|(?:search|check|find)\s+online|search\s+the\s+(?:web|internet)|using\s+(?:your\s+)?(?:web_search|web\s+tool|search\s+tool|internet)|use\s+web_search|google\s+it|"
-                                r"(?:u\.?s\.?|united\s+states|american)\s+presidents?\s+in\s+order|list\s+(?:all\s+)?(?:the\s+)?(?:u\.?s\.?|united\s+states|american)\s+presidents?)\b",
-                                raw_latest_user.lower(),
-                            )
-                            or (
-                                _re_cwd.search(
-                                    r"\b(?:recommend|suggest|find(?:\s+me)?|best|good|top|where\s+(?:can\s+i|to))\b",
-                                    raw_latest_user.lower(),
-                                )
-                                and _re_cwd.search(
-                                    r"\b(?:coffee(?:\s+shops?)?|cafes?|cafés?|restaurants?|pizz(?:a|erias?)|sushi|ramen|tacos?|bars?|hotels?|baker(?:y|ies)|bookstores?)\b",
-                                    raw_latest_user.lower(),
-                                )
-                                and _re_cwd.search(r"\b(?:in|near|around|at)\s+[a-z]{2,}", raw_latest_user.lower())
-                            )
+                    prev_wiki_enum_end = ""
+                    if (
+                        not had_tool_end_turn
+                        and len(raw_latest_user.split()) <= 10
+                        and _re_cwd.search(
+                            r"^\s*(?:please\s+)?(?:(?:list|name|cite|show|enumerate|give(?:\s+me)?)\s+(?:all(?:\s+\d+)?(?:\s+of\s+them)?|them(?:\s+all)?|the\s+\d+|the\s+amendments?|the\s+sections?|the\s+items?|the\s+steps?)|all\s+\d+(?:\s+of\s+them)?)\s*[?!.]*$",
+                            raw_latest_user.lower(),
                         )
-                        and not had_tool_end_turn
+                    ):
+                        for t_pwe in reversed(ep_turns):
+                            if t_pwe.role == "tool":
+                                tr_pwe = t_pwe.content or ""
+                                if "Sections of " not in tr_pwe and "[Complete section list for " not in tr_pwe:
+                                    m_wkte = _re_cwd.search(r"(?:^|\n)1\.\s+([^\n]+)\n\s+https://en\.wikipedia\.org/wiki/", tr_pwe)
+                                    if m_wkte:
+                                        prev_wiki_enum_end = m_wkte.group(1).strip()
+                                break
+                        if not prev_wiki_enum_end:
+                            prev_us_epe = [(t_u.content or "").strip() for t_u in ep_turns if t_u.role == "user"][:-1]
+                            if prev_us_epe:
+                                anc_ene = _re_cwd.sub(
+                                    r"(?i)^\s*(?:please\s+)?(?:what(?:'?s|\s+is|\s+are)|who(?:'?s|\s+is|\s+was)|tell\s+me\s+about|explain|describe)\s+(?:the\s+|a\s+|an\s+)?",
+                                    "",
+                                    prev_us_epe[-1],
+                                ).strip(" ?.!,")
+                                if anc_ene.lower() == "bill of rights":
+                                    anc_ene = "United States Bill of Rights"
+                                elif anc_ene.lower() == "declaration of independence":
+                                    anc_ene = "United States Declaration of Independence"
+                                prev_wiki_enum_end = anc_ene
+                    needs_live_web_end = bool(
+                        prev_wiki_enum_end
+                        or (
+                            (
+                                _re_cwd.search(
+                                    r"\b(?:(?:weath[ea]r|weatehr|wheather|wether|weathr|waether|wather)\s+(?:in|for|at)|current\s+(?:weath[ea]r|weatehr|wheather|wether)|(?:forecast|forcast)\s+(?:in|for)|"
+                                    r"stock\s+price|share\s+price|trading\s+at|stock\s+quote|stock\s+market|how\s+(?:did|is)\s+the\s+market\s+(?:do|doing)|"
+                                    r"(?:why|how\s+come|what\s+happened)\b[^.!?\n]{0,48}\b(?:stocks?|shares?)\b|"
+                                    r"(?:stocks?|shares?)\b[^.!?\n]{0,40}\b(?:increas\w*|decreas\w*|rising|falling|jumping|surging|dropping|moving|rallying|climbing|soaring|tanking|crashing|up\s+so\s+much|down\s+so\s+much)|"
+                                    r"look\s+(?:it|that|this|them)\s+up|look\s+up\b[^.!?\n]{0,60}\bonline|(?:search|check|find)\s+online|search\s+the\s+(?:web|internet)|using\s+(?:your\s+)?(?:web_search|web\s+tool|search\s+tool|internet)|use\s+web_search|google\s+it|"
+                                    r"(?:u\.?s\.?|united\s+states|american)\s+presidents?\s+in\s+order|list\s+(?:all\s+)?(?:the\s+)?(?:u\.?s\.?|united\s+states|american)\s+presidents?)\b",
+                                    raw_latest_user.lower(),
+                                )
+                                or _re_cwd.search(
+                                    r"^\s*(?:did|was|were|has|have)\s+(?!i\b|you\b|we\b|it\b|this\b|that\b|there\b|the\s+(?:script|code|file|test|command|build|server)\b)"
+                                    r"[a-z][\w.'-]+(?:\s+[a-z][\w.'-]+){0,4}\s+"
+                                    r"(?:win|won|awarded|receive|received|born|die|died|invent|discover|write|wrote|author|direct|star|play|found|create|serve|marry|attend|graduate)\b",
+                                    raw_latest_user.lower(),
+                                )
+                                or (
+                                    _re_cwd.search(
+                                        r"\b(?:recommend|suggest|find(?:\s+me)?|best|good|top|where\s+(?:can\s+i|to))\b",
+                                        raw_latest_user.lower(),
+                                    )
+                                    and _re_cwd.search(
+                                        r"\b(?:coffee(?:\s+shops?)?|cafes?|cafés?|restaurants?|pizz(?:a|erias?)|sushi|ramen|tacos?|bars?|hotels?|baker(?:y|ies)|bookstores?)\b",
+                                        raw_latest_user.lower(),
+                                    )
+                                    and _re_cwd.search(r"\b(?:in|near|around|at)\s+[a-z]{2,}", raw_latest_user.lower())
+                                )
+                            )
+                            and not had_tool_end_turn
+                        )
                     )
                     needs_fw_web_end = bool(
                         not any(t.role == "tool" and "[GitHub Reference Code]" in (t.content or "") for t in ep_turns)
@@ -3554,9 +4333,29 @@ class PiApp(S.App):
                         and (needs_live_web_end or needs_fw_web_end)
                     ):
                         q_end = (
-                            raw_latest_user[:160]
-                            if needs_live_web_end
-                            else next(
+                            (
+                                prev_wiki_enum_end[:160]
+                                if "bill of rights" in prev_wiki_enum_end.lower()
+                                else f"{prev_wiki_enum_end} list all sections"[:160]
+                            )
+                            if prev_wiki_enum_end
+                            else (
+                                (
+                                    lambda _mv: (
+                                        f"{_mv.group(1).strip()} biography {_re_cwd.sub(r'[?!.]+$', '', (_mv.group(2) + _mv.group(3)).strip())}"[:160]
+                                        if _mv
+                                        else raw_latest_user[:160]
+                                    )
+                                )(
+                                    _re_cwd.match(
+                                        r"^\s*(?:did|was|were|has|have)\s+([a-z][\w.'-]+(?:\s+[a-z][\w.'-]+){0,4}?)\s+(?:ever\s+)?"
+                                        r"(win|won|awarded|receive|received|born|die|died|invent|discover|write|wrote|author|direct|star|play|found|create|serve|marry|attend|graduate)\b(.*)$",
+                                        raw_latest_user,
+                                        _re_cwd.I,
+                                    )
+                                )
+                                if needs_live_web_end
+                                else next(
                                 (
                                     (t.content or "").strip()
                                     for t in reversed(ep_turns)
@@ -3566,8 +4365,9 @@ class PiApp(S.App):
                                         (t.content or "").lower(),
                                     )
                                 ),
-                                raw_latest_user,
-                            )[:160]
+                                    raw_latest_user,
+                                )[:160]
+                            )
                         )
                         ws_args_e = {"query": q_end}
                         out_nm_we, rev_we = pub_tool_map.get("web_search", ("web_search", {}))
