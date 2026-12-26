@@ -244,8 +244,116 @@ function formatDayLabel(isoDate: string, idx: number): string {
   return `${dow} ${isoDate}`;
 }
 
+const KNOWN_CITY_COORDS: Record<string, { place: string; latitude: number; longitude: number }> = {
+  "san francisco": { place: "San Francisco, California, United States", latitude: 37.7749, longitude: -122.4194 },
+  "san francisco|california": { place: "San Francisco, California, United States", latitude: 37.7749, longitude: -122.4194 },
+  "san jose|california": { place: "San Jose, California, United States", latitude: 37.3382, longitude: -121.8863 },
+  "new york": { place: "New York, New York, United States", latitude: 40.7128, longitude: -74.006 },
+  "new york|new york": { place: "New York, New York, United States", latitude: 40.7128, longitude: -74.006 },
+  "brooklyn|new york": { place: "Brooklyn, New York, United States", latitude: 40.6782, longitude: -73.9442 },
+  "los angeles": { place: "Los Angeles, California, United States", latitude: 34.0522, longitude: -118.2437 },
+  "los angeles|california": { place: "Los Angeles, California, United States", latitude: 34.0522, longitude: -118.2437 },
+  "san diego|california": { place: "San Diego, California, United States", latitude: 32.7157, longitude: -117.1611 },
+  "chicago": { place: "Chicago, Illinois, United States", latitude: 41.8781, longitude: -87.6298 },
+  "chicago|illinois": { place: "Chicago, Illinois, United States", latitude: 41.8781, longitude: -87.6298 },
+  "seattle": { place: "Seattle, Washington, United States", latitude: 47.6062, longitude: -122.3321 },
+  "seattle|washington": { place: "Seattle, Washington, United States", latitude: 47.6062, longitude: -122.3321 },
+  "boston": { place: "Boston, Massachusetts, United States", latitude: 42.3601, longitude: -71.0589 },
+  "boston|massachusetts": { place: "Boston, Massachusetts, United States", latitude: 42.3601, longitude: -71.0589 },
+  "austin": { place: "Austin, Texas, United States", latitude: 30.2672, longitude: -97.7431 },
+  "austin|texas": { place: "Austin, Texas, United States", latitude: 30.2672, longitude: -97.7431 },
+  "miami": { place: "Miami, Florida, United States", latitude: 25.7617, longitude: -80.1918 },
+  "miami|florida": { place: "Miami, Florida, United States", latitude: 25.7617, longitude: -80.1918 },
+  "washington|district of columbia": { place: "Washington, District of Columbia, United States", latitude: 38.9072, longitude: -77.0369 },
+  "denver": { place: "Denver, Colorado, United States", latitude: 39.7392, longitude: -104.9903 },
+  "denver|colorado": { place: "Denver, Colorado, United States", latitude: 39.7392, longitude: -104.9903 },
+  "atlanta": { place: "Atlanta, Georgia, United States", latitude: 33.749, longitude: -84.388 },
+  "atlanta|georgia": { place: "Atlanta, Georgia, United States", latitude: 33.749, longitude: -84.388 },
+  "philadelphia|pennsylvania": { place: "Philadelphia, Pennsylvania, United States", latitude: 39.9526, longitude: -75.1652 },
+  "phoenix|arizona": { place: "Phoenix, Arizona, United States", latitude: 33.4484, longitude: -112.074 },
+  "portland|oregon": { place: "Portland, Oregon, United States", latitude: 45.5152, longitude: -122.6784 },
+  "las vegas|nevada": { place: "Las Vegas, Nevada, United States", latitude: 36.1699, longitude: -115.1398 },
+  "dallas|texas": { place: "Dallas, Texas, United States", latitude: 32.7767, longitude: -96.797 },
+  "houston|texas": { place: "Houston, Texas, United States", latitude: 29.7604, longitude: -95.3698 },
+  "london": { place: "London, England, United Kingdom", latitude: 51.5074, longitude: -0.1278 },
+  "london|united kingdom": { place: "London, England, United Kingdom", latitude: 51.5074, longitude: -0.1278 },
+  "paris": { place: "Paris, Ile-de-France, France", latitude: 48.8566, longitude: 2.3522 },
+  "paris|france": { place: "Paris, Ile-de-France, France", latitude: 48.8566, longitude: 2.3522 },
+  "tokyo": { place: "Tokyo, Japan", latitude: 35.6762, longitude: 139.6503 },
+  "tokyo|japan": { place: "Tokyo, Japan", latitude: 35.6762, longitude: 139.6503 },
+  "berlin": { place: "Berlin, Germany", latitude: 52.52, longitude: 13.405 },
+  "berlin|germany": { place: "Berlin, Germany", latitude: 52.52, longitude: 13.405 },
+  "toronto": { place: "Toronto, Ontario, Canada", latitude: 43.6532, longitude: -79.3832 },
+  "toronto|canada": { place: "Toronto, Ontario, Canada", latitude: 43.6532, longitude: -79.3832 },
+  "vancouver|canada": { place: "Vancouver, British Columbia, Canada", latitude: 49.2827, longitude: -123.1207 },
+  "sydney": { place: "Sydney, New South Wales, Australia", latitude: -33.8688, longitude: 151.2093 },
+  "sydney|australia": { place: "Sydney, New South Wales, Australia", latitude: -33.8688, longitude: 151.2093 },
+  "singapore": { place: "Singapore", latitude: 1.3521, longitude: 103.8198 },
+  "hong kong": { place: "Hong Kong", latitude: 22.3193, longitude: 114.1694 },
+  "seoul": { place: "Seoul, South Korea", latitude: 37.5665, longitude: 126.978 },
+  "seoul|south korea": { place: "Seoul, South Korea", latitude: 37.5665, longitude: 126.978 },
+};
+
+async function getWeatherHttp(url: string, signal?: AbortSignal, timeoutMs = 6500, retries = 2): Promise<Response> {
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    if (signal?.aborted) throw signal.reason || new Error("aborted");
+    try {
+      const t = AbortSignal.timeout(timeoutMs);
+      const r = await fetch(url, {
+        headers: { "User-Agent": UA, Accept: "application/geo+json,application/json,text/plain;q=0.9,*/*;q=0.5", "Accept-Language": "en" },
+        redirect: "follow",
+        signal: signal ? AbortSignal.any([signal, t]) : t,
+      });
+      if (r.status >= 500 && attempt < retries) continue;
+      return r;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr || new Error("weather fetch failed");
+}
+
+async function nwsUsFallbackWeather(place: string, latitude: number, longitude: number, wantsForecast: boolean, signal?: AbortSignal): Promise<string[]> {
+  try {
+    const pr = await getWeatherHttp(`https://api.weather.gov/points/${latitude.toFixed(4)},${longitude.toFixed(4)}`, signal, 5000, 1);
+    if (!pr.ok) return [];
+    const pd: any = await pr.json();
+    const fcUrl = pd?.properties?.forecast;
+    if (!fcUrl) return [];
+    const fr = await getWeatherHttp(String(fcUrl), signal, 5000, 1);
+    if (!fr.ok) return [];
+    const fd: any = await fr.json();
+    const periods: any[] = Array.isArray(fd?.properties?.periods) ? fd.properties.periods : [];
+    if (!periods.length) return [];
+    const p0 = periods[0];
+    const tempF = Number(p0.temperature);
+    const tempC = Math.round(((tempF - 32) * 5) / 9 * 10) / 10;
+    if (!wantsForecast) {
+      return [
+        `1. Current Weather in ${place} (National Weather Service Live Forecast)\n` +
+        `   In ${place} (${p0.name || "Now"}): ${p0.shortForecast || "Clear"}, temperature ${tempF}°F (${tempC}°C), wind ${p0.windSpeed || "calm"} ${p0.windDirection || ""}.\n` +
+        `   Verified current weather: ${place} - ${p0.shortForecast || "Clear"}, ${tempF}°F (${tempC}°C), wind ${p0.windSpeed || "calm"}.\n\n` +
+        `   (Complete verified summary above - answer the user directly from this summary without calling web_fetch or repeating web_search.)`,
+      ];
+    }
+    const lines = periods.slice(0, 8).map((p: any) => `   - ${p.name}: ${p.shortForecast}, ${p.temperature}°${p.temperatureUnit || "F"}, wind ${p.windSpeed || "calm"}.`);
+    return [
+      `1. Live Weather & Forecast for ${place} (National Weather Service)\n` +
+      `   Current period (${p0.name}): ${p0.shortForecast}, ${tempF}°F (${tempC}°C), wind ${p0.windSpeed || "calm"}.\n   Forecast for ${place}:\n${lines.join("\n")}\n\n` +
+      `   (Complete verified summary above - answer the user directly from this summary without calling web_fetch or repeating web_search.)`,
+    ];
+  } catch {
+    return [];
+  }
+}
+
 async function openMeteoWeather(q: string, signal?: AbortSignal): Promise<string[]> {
+  if (/\b(?:weather\s+underground|mount\s+weather|weather\s+channel|weather\s+report\s+band|mayweather|merriweather|bellwether|weathering)\b/i.test(q)) {
+    return [];
+  }
   const hasWeatherWord = /\b(weath[ea]r|weatehr|wheather|wether|weathr|waether|wather|forecast|forcast|foracast|temperature|temprature|tempature|temperture|rain|raining|snow|snowing|sunny|wind|humidity)\b/i.test(q);
+  const hasExplicitWeatherWord = /\b(weath[ea]r|weatehr|wheather|wether|weathr|waether|wather|forecast|forcast|foracast)\b/i.test(q);
   const hasMultiDayLoc = /\b(?:(?:next|coming|upcoming)\s+\d+\s+days?|\d+\s*-\s*days?)\s+(?:in|for|at)\s+[a-z]/i.test(q);
   if (!hasWeatherWord && !hasMultiDayLoc) return [];
   // Strip temporal multi-day / range phrases first so numbers like "next 3 days" never pollute the location string
@@ -262,27 +370,37 @@ async function openMeteoWeather(q: string, signal?: AbortSignal): Promise<string
   const low = loc.replace(/,/g, "").trim().toLowerCase();
   if (loc && CITY_ALIASES[low]) loc = CITY_ALIASES[low];
   const parsedLoc = parseLocationAndState(loc);
+  const wantsForecast = /\b(?:forecast|tomorrow|tonight|weekend|week|next\s+\d+\s+days?|\d+\s*-\s*days?|monday|tuesday|wednesday|thursday|friday|saturday|sunday|outlook)\b/i.test(q);
+  let place = "";
+  let latitude = NaN;
+  let longitude = NaN;
+  const knownKey = parsedLoc.targetAdmin1
+    ? `${parsedLoc.cityQuery.toLowerCase()}|${parsedLoc.targetAdmin1.toLowerCase()}`
+    : parsedLoc.cityQuery.toLowerCase();
+  const knownHit = KNOWN_CITY_COORDS[knownKey] || (!parsedLoc.targetAdmin1 ? KNOWN_CITY_COORDS[parsedLoc.cityQuery.toLowerCase()] : undefined);
+  if (knownHit) {
+    place = knownHit.place;
+    latitude = knownHit.latitude;
+    longitude = knownHit.longitude;
+  }
   try {
-    let place = "";
-    let latitude = NaN;
-    let longitude = NaN;
-    if (parsedLoc.cityQuery) {
-      let gr = await get(
+    if ((!Number.isFinite(latitude) || !Number.isFinite(longitude)) && parsedLoc.cityQuery) {
+      let gr = await getWeatherHttp(
         `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(parsedLoc.cityQuery)}&count=15&language=en&format=json`,
         signal,
-      );
-      let gd: any = gr.ok ? await gr.json() : null;
+      ).catch(() => null);
+      let gd: any = gr?.ok ? await gr.json() : null;
       let results: any[] = Array.isArray(gd?.results) ? gd.results : [];
       let trailingCountryHint = "";
       if (!results.length && parsedLoc.cityQuery.includes(" ")) {
         const commaParts = loc.split(",").map((s) => s.trim()).filter(Boolean);
         const fallbackCity = commaParts.length >= 2 ? commaParts[0] : parsedLoc.cityQuery.split(" ")[0];
         trailingCountryHint = (commaParts.length >= 2 ? commaParts[commaParts.length - 1] : parsedLoc.cityQuery.split(" ").slice(1).join(" ")).toLowerCase();
-        const gr2 = await get(
+        const gr2 = await getWeatherHttp(
           `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(fallbackCity)}&count=15&language=en&format=json`,
           signal,
-        );
-        if (gr2.ok) {
+        ).catch(() => null);
+        if (gr2?.ok) {
           const gd2: any = await gr2.json();
           results = Array.isArray(gd2?.results) ? gd2.results : [];
           if (trailingCountryHint && results.length) {
@@ -320,11 +438,13 @@ async function openMeteoWeather(q: string, signal?: AbortSignal): Promise<string
     }
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
       if (parsedLoc.cityQuery) {
-        // Fuzzy typo-tolerant fallback geocoder (ArcGIS World Geocoder — resolves typos like "Pheonix az" -> "Phoenix, Arizona")
+        // Fuzzy typo-tolerant fallback geocoder (ArcGIS World Geocoder - resolves typos like "Pheonix az" -> "Phoenix, Arizona")
         try {
-          const arcR = await get(
+          const arcR = await getWeatherHttp(
             `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=${encodeURIComponent(loc)}&maxLocations=1&f=json`,
             signal,
+            5000,
+            1,
           );
           if (arcR.ok) {
             const arcD: any = await arcR.json();
@@ -340,9 +460,11 @@ async function openMeteoWeather(q: string, signal?: AbortSignal): Promise<string
       if ((!Number.isFinite(latitude) || !Number.isFinite(longitude)) && parsedLoc.cityQuery) {
         // Secondary fallback geocoder (OpenStreetMap Nominatim)
         try {
-          const nomR = await get(
+          const nomR = await getWeatherHttp(
             `https://nominatim.openstreetmap.org/search?format=json&limit=3&q=${encodeURIComponent(loc)}`,
             signal,
+            5000,
+            1,
           );
           if (nomR.ok) {
             const nomD: any[] = await nomR.json();
@@ -372,21 +494,32 @@ async function openMeteoWeather(q: string, signal?: AbortSignal): Promise<string
         longitude = ipGeo.longitude;
       }
     }
-    const wr = await get(
+    const wr = await getWeatherHttp(
       `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}` +
       `&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m` +
       `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max` +
       `&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=7`,
       signal,
-    );
-    if (!wr.ok) return [];
+    ).catch(() => null);
+    if (!wr?.ok) {
+      const nws = await nwsUsFallbackWeather(place || loc, latitude, longitude, wantsForecast, signal);
+      if (nws.length) return nws;
+      if (hasExplicitWeatherWord && (place || loc)) {
+        return [
+          `1. Live Weather Service Status for ${place || loc}\n` +
+          `   The live weather API (Open-Meteo) was temporarily unreachable for ${place || loc}. Tell the user clearly that live weather data could not be reached right now without guessing temperatures.\n` +
+          `   (Complete status above - do NOT call web_fetch.)`,
+        ];
+      }
+      return [];
+    }
     const wd: any = await wr.json();
     const cur = wd?.current;
     if (!cur) return [];
     const cond = WMO_CODES[Number(cur.weather_code)] ?? `WMO code ${cur.weather_code}`;
+    const condProse = cond.toLowerCase().replace(/\bsky$/, "").trim() || cond.toLowerCase();
     const tempF = Number(cur.temperature_2m);
     const tempC = Math.round(((tempF - 32) * 5) / 9 * 10) / 10;
-    const feelsC = Math.round(((Number(cur.apparent_temperature) - 32) * 5) / 9 * 10) / 10;
     const times: string[] = wd?.daily?.time || [];
     const dCodes: number[] = wd?.daily?.weather_code || [];
     const dMax: number[] = wd?.daily?.temperature_2m_max || [];
@@ -398,14 +531,13 @@ async function openMeteoWeather(q: string, signal?: AbortSignal): Promise<string
     const hiLo = hi !== undefined && lo !== undefined
       ? ` Today's high is ${hi}°F and low is ${lo}°F${p0 !== undefined && p0 !== null && p0 >= 20 ? ` (${p0}% chance of precipitation)` : ""}.`
       : "";
-    const wantsForecast = /\b(?:forecast|tomorrow|tonight|weekend|week|next\s+\d+\s+days?|\d+\s*-\s*days?|monday|tuesday|wednesday|thursday|friday|saturday|sunday|outlook)\b/i.test(q);
     if (!wantsForecast) {
       const precipClause = p0 !== undefined && p0 !== null && p0 >= 25 ? ` (${p0}% chance of precipitation today)` : "";
       const cSignStr = tempC < 0 ? `-${Math.abs(tempC)}°C (below freezing)` : `${tempC}°C`;
       return [
         `1. Current Weather in ${place} (Open-Meteo Live Observation)\n` +
-        `   In ${place} right now, skies are ${cond.toLowerCase()} and the temperature is ${tempF}°F (${cSignStr}), with wind at ${cur.wind_speed_10m} mph and humidity at ${cur.relative_humidity_2m}%${precipClause}.\n` +
-        `   Verified current weather: ${place} — ${cond}, ${tempF}°F (${tempC}°C), wind ${cur.wind_speed_10m} mph, humidity ${cur.relative_humidity_2m}%.\n\n` +
+        `   In ${place} right now, skies are ${condProse} and the temperature is ${tempF}°F (${cSignStr}), with wind at ${cur.wind_speed_10m} mph and humidity at ${cur.relative_humidity_2m}%${precipClause}.\n` +
+        `   Verified current weather: ${place} - ${cond}, ${tempF}°F (${tempC}°C), wind ${cur.wind_speed_10m} mph, humidity ${cur.relative_humidity_2m}%.\n\n` +
         `   (Complete verified summary above - answer the user directly from this summary without calling web_fetch or repeating web_search.)`,
       ];
     }
@@ -434,6 +566,17 @@ async function openMeteoWeather(q: string, signal?: AbortSignal): Promise<string
       `   (Complete verified summary above - answer the user directly from this summary without calling web_fetch or repeating web_search.)`,
     ];
   } catch {
+    if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+      const nws = await nwsUsFallbackWeather(place || loc, latitude, longitude, wantsForecast, signal);
+      if (nws.length) return nws;
+    }
+    if (hasExplicitWeatherWord && (place || loc)) {
+      return [
+        `1. Live Weather Service Status for ${place || loc}\n` +
+        `   The live weather API (Open-Meteo) was temporarily unreachable for ${place || loc}. Tell the user clearly that live weather data could not be reached right now without guessing temperatures.\n` +
+        `   (Complete status above - do NOT call web_fetch.)`,
+      ];
+    }
     return [];
   }
 }
