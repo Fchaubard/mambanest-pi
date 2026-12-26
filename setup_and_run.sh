@@ -108,9 +108,5 @@ if [ -z "${MAMBANEST_CWD:-}" ]; then
   fi
 fi
 
-if [ "$MAMBANEST_LIB" = "pi-wholenest-v10" ]; then
-  echo "MambaNest Prof Edition (Whole-Nest v10): starting pi harness (v10 GRPO T-shirt seeds + 768 post-trained 81M experts, 1M+ context, offline weights)..."
-else
-  echo "MambaNest Prof Edition: launching pi harness (800m v7 GRPO seed + all 10 T-shirt seeds + Full AA-Exact 81M expert bank, 1M+ context, offline weights)..."
-fi
+echo "MambaNest v2: starting pi harness (all 10 seed sizes 80k..4b + routed 81M experts, 1M+ context, local MLX weights)..."
 exec "$HERE/mambanest" pi "$@"

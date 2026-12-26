@@ -363,7 +363,7 @@ async function openMeteoWeather(q: string, signal?: AbortSignal): Promise<string
     .replace(/\b(?:in\s+the\s+future|future|ahead|upcoming|next|coming|outlook|report|prediction)\b/gi, " ")
     .replace(/\b(?:this|next|coming)\s+(?:week|weekend|month|morning|afternoon|evening|night)\b/gi, " ")
     .replace(/\b(?:over\s+the\s+weekend|weekend|extended|multi-day|daily|hourly|weekly)\b/gi, " ")
-    .replace(/\b(ok|okay|no|yes|well|hey|use\s+web_search|web_search|google|search|find|check|looks?|looking|online|up|tell|me|about|give|can|you|what's|whats|what|how's|hows|how|is|are|was|will|be|it|like|going|to|the|current|today's|todays|today|tonight's|tonights|tonight|tomorrow's|tomorrows|tomorrow|right|now|local|here|my|location|area|weath[ea]r|weatehr|wheather|wether|weathr|waether|wather|forecast|forcast|foracast|temperature|temprature|tempature|temperture|conditions|rain|raining|snow|snowing|sunny|wind|humidity|in|for|at|on|of|outside|please)\b/gi, " ")
+    .replace(/\b(ok|okay|no|yes|well|hey|use\s+web_search|web_search|google|search|find|check|looks?|looking|online|up|tell|me|us|about|give|show|know|can|could|would|will|do|does|did|you|what's|whats|what|how's|hows|how|is|are|was|be|it|like|going|to|the|a|an|current|today's|todays|today|tonight's|tonights|tonight|tomorrow's|tomorrows|tomorrow|right|now|local|here|my|location|area|weath[ea]r|weatehr|wheather|wether|weathr|waether|wather|forecast|forcast|foracast|temperature|temprature|tempature|temperture|conditions|chance|precipitation|rain|raining|snow|snowing|sunny|wind|humidity|in|for|at|on|of|outside|please)\b/gi, " ")
     .replace(/[?.!]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -532,12 +532,13 @@ async function openMeteoWeather(q: string, signal?: AbortSignal): Promise<string
       ? ` Today's high is ${hi}°F and low is ${lo}°F${p0 !== undefined && p0 !== null && p0 >= 20 ? ` (${p0}% chance of precipitation)` : ""}.`
       : "";
     if (!wantsForecast) {
-      const precipClause = p0 !== undefined && p0 !== null && p0 >= 25 ? ` (${p0}% chance of precipitation today)` : "";
+      const precipClause = p0 !== undefined && p0 !== null ? ` (${p0}% chance of precipitation today)` : "";
+      const precipVer = p0 !== undefined && p0 !== null ? `, precipitation chance ${p0}%` : "";
       const cSignStr = tempC < 0 ? `-${Math.abs(tempC)}°C (below freezing)` : `${tempC}°C`;
       return [
         `1. Current Weather in ${place} (Open-Meteo Live Observation)\n` +
         `   In ${place} right now, skies are ${condProse} and the temperature is ${tempF}°F (${cSignStr}), with wind at ${cur.wind_speed_10m} mph and humidity at ${cur.relative_humidity_2m}%${precipClause}.\n` +
-        `   Verified current weather: ${place} - ${cond}, ${tempF}°F (${tempC}°C), wind ${cur.wind_speed_10m} mph, humidity ${cur.relative_humidity_2m}%.\n\n` +
+        `   Verified current weather: ${place} - ${cond}, ${tempF}°F (${tempC}°C), wind ${cur.wind_speed_10m} mph, humidity ${cur.relative_humidity_2m}%${precipVer}.\n\n` +
         `   (Complete verified summary above - answer the user directly from this summary without calling web_fetch or repeating web_search.)`,
       ];
     }
@@ -1694,7 +1695,7 @@ async function wikipediaRich(q: string, signal?: AbortSignal): Promise<WikiSearc
   const properNounQ = properNounWords.slice(0, 5).join(" ").trim();
 
   const [r, rCore, rProp] = await Promise.all([
-    get("https://en.wikipedia.org/w/api.php?action=query&list=search&srprop=snippet&format=json&srlimit=6&srsearch=" + encodeURIComponent(cleanQ), signal),
+    get("https://en.wikipedia.org/w/api.php?action=query&list=search&srinfo=suggestion&srprop=snippet&format=json&srlimit=6&srsearch=" + encodeURIComponent(cleanQ), signal),
     (entityCoreQ.length >= 3 && entityCoreQ.toLowerCase() !== cleanQ.toLowerCase())
       ? get("https://en.wikipedia.org/w/api.php?action=query&list=search&srprop=snippet&format=json&srlimit=6&srsearch=" + encodeURIComponent(entityCoreQ), signal).catch(() => null)
       : Promise.resolve(null),
@@ -1703,7 +1704,21 @@ async function wikipediaRich(q: string, signal?: AbortSignal): Promise<WikiSearc
       : Promise.resolve(null),
   ]);
   const d: any = await r.json();
-  const rawHits1: any[] = d?.query?.search || [];
+  let rawHits1: any[] = d?.query?.search || [];
+  const wikiSuggestion = String(d?.query?.searchinfo?.suggestion || "").trim();
+  if (wikiSuggestion && wikiSuggestion.toLowerCase() !== cleanQ.toLowerCase()) {
+    try {
+      const rSug = await get("https://en.wikipedia.org/w/api.php?action=query&list=search&srprop=snippet&format=json&srlimit=5&srsearch=" + encodeURIComponent(wikiSuggestion), signal).catch(() => null);
+      if (rSug?.ok) {
+        const dSug: any = await rSug.json();
+        const sugHits: any[] = dSug?.query?.search || [];
+        if (sugHits.length) {
+          cleanQ = wikiSuggestion;
+          rawHits1 = [...sugHits, ...rawHits1];
+        }
+      }
+    } catch { /* optional */ }
+  }
   let rawHits2: any[] = [];
   if (rCore?.ok) {
     try {
@@ -1848,13 +1863,34 @@ async function wikipediaRich(q: string, signal?: AbortSignal): Promise<WikiSearc
             ).catch(() => null)
           : Promise.resolve(null),
       ]);
+      const sfracFixes: Record<string, Array<[string, string]>> = {};
       if (revR?.ok) {
         try {
           const rd: any = await revR.json();
           for (const rpg of Object.values(rd?.query?.pages || {}) as any[]) {
-            const wt = rpg?.revisions?.[0]?.["*"] || rpg?.revisions?.[0]?.slots?.main?.["*"] || "";
+            const wt = String(rpg?.revisions?.[0]?.["*"] || rpg?.revisions?.[0]?.slots?.main?.["*"] || "");
             if (rpg?.title && wt) {
-              infoboxes[String(rpg.title)] = parseInfoboxFacts(String(wt));
+              const tKey = String(rpg.title);
+              infoboxes[tKey] = parseInfoboxFacts(wt);
+              const pairs: Array<[string, string]> = [];
+              const ctxPairs: Array<[string, string, string]> = [];
+              for (const fm of wt.matchAll(/\{\{\s*(?:sfrac|frac)\s*\|\s*([0-9]+)\s*\|\s*([0-9]+)\s*\}\}/gi)) {
+                pairs.push([`${fm[1]}${fm[2]}`, `${fm[1]}/${fm[2]}`]);
+              }
+              for (const mm of wt.matchAll(/([A-Za-z]{2,24})?[^A-Za-z0-9<]{0,6}<math[^>]*>[^<]*\\(?:d|t|c)?frac\s*\{\s*([0-9]+)\s*\}\s*\{\s*([0-9]+)\s*\}[^<]*<\/math>/gi)) {
+                const prevW = (mm[1] || "").trim();
+                if (prevW) {
+                  ctxPairs.push([prevW, `${mm[2]}${mm[3]}`, `${mm[2]}/${mm[3]}`]);
+                } else {
+                  pairs.push([`${mm[2]}${mm[3]}`, `${mm[2]}/${mm[3]}`]);
+                }
+              }
+              if (pairs.length || ctxPairs.length) {
+                sfracFixes[tKey] = [
+                  ...ctxPairs.map(([pw, mng, fx]): [string, string] => [`__CTX__${pw}__${mng}`, fx]),
+                  ...pairs,
+                ];
+              }
             }
           }
         } catch { /* optional */ }
@@ -1865,7 +1901,16 @@ async function wikipediaRich(q: string, signal?: AbortSignal): Promise<WikiSearc
         for (const pg of Object.values(ed?.query?.pages || {}) as any[]) {
           if (pg?.title && pg?.extract) {
             const tStr = String(pg.title);
-            const rawEx = String(pg.extract);
+            let rawEx = String(pg.extract);
+            for (const [mangled, fixed] of sfracFixes[tStr] || []) {
+              if (mangled.startsWith("__CTX__")) {
+                const [, pw, mng] = mangled.split("__").filter(Boolean);
+                const escPw = pw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                rawEx = rawEx.replace(new RegExp(`\\b(${escPw}\\s+)${mng}\\b`, "gi"), `$1${fixed}`);
+              } else {
+                rawEx = rawEx.replace(new RegExp(`\\b${mangled}\\b`, "g"), fixed);
+              }
+            }
             fullExtracts[tStr] = rawEx;
             const leadOnly = rawEx.split(/\n==\s+/)[0] || rawEx.slice(0, 1600);
             const incRole = extractIncumbentRole(leadOnly);
@@ -2456,19 +2501,28 @@ async function fetchWikipediaPlainText(u: URL, signal?: AbortSignal): Promise<{ 
     const revUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&prop=revisions&rvprop=content&rvsection=0&redirects=1&format=json&titles=${encodeURIComponent(resolvedSlug)}`;
     const revR = await get(revUrl, signal).catch(() => null);
     let infobox: InfoboxFacts = {};
+    const plainSfracPairs: Array<[string, string]> = [];
     if (revR?.ok) {
       try {
         const rd: any = await revR.json();
         for (const rpg of Object.values(rd?.query?.pages || {}) as any[]) {
-          const wt = rpg?.revisions?.[0]?.["*"] || rpg?.revisions?.[0]?.slots?.main?.["*"] || "";
-          if (wt) infobox = parseInfoboxFacts(String(wt));
+          const wt = String(rpg?.revisions?.[0]?.["*"] || rpg?.revisions?.[0]?.slots?.main?.["*"] || "");
+          if (wt) {
+            infobox = parseInfoboxFacts(wt);
+            for (const fm of wt.matchAll(/\{\{\s*(?:sfrac|frac)\s*\|\s*([0-9]+)\s*\|\s*([0-9]+)\s*\}\}/gi)) {
+              plainSfracPairs.push([`${fm[1]}${fm[2]}`, `${fm[1]}/${fm[2]}`]);
+            }
+          }
         }
       } catch { /* optional */ }
     }
     for (const pg of Object.values(d?.query?.pages || {}) as any[]) {
       if (pg?.extract && String(pg.extract).trim().length > 80) {
         const tStr = String(pg.title || rawTitle.replace(/_/g, " "));
-        const rawBody = String(pg.extract).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+        let rawBody = String(pg.extract).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+        for (const [mangled, fixed] of plainSfracPairs) {
+          rawBody = rawBody.replace(new RegExp(`\\b${mangled}\\b`, "g"), fixed);
+        }
         const ann = annotateLeadExtract(rawBody, tStr, infobox);
         const headerLines: string[] = [];
         const bp = infobox.birthPlace ? ` in ${infobox.birthPlace}` : "";

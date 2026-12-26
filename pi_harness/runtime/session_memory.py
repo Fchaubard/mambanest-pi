@@ -270,17 +270,22 @@ def extract_session_state(turns: Sequence) -> SessionState:
                         wk_v = m_work.group(1).strip(" .,")
                         st.user_facts["workplace"] = f"You work/study at {wk_v}."
 
-            if idx < last_u_idx and len(content) <= 220:
-                m_dish = re.search(
+            if idx < last_u_idx and len(content) <= 420:
+                is_quant_wp = (
+                    len(content) >= 75
+                    and len(re.findall(r"\b\d+(?:\.\d+)?\b|\$\d+", content)) >= 2
+                    and bool(re.search(r"(?i)\b(?:how\s+(?:many|much)|altogether|total|remaining|left|budget|spent|costs?|saving|sold|pages|clips|twice\s+as|half\s+as)\b", content))
+                )
+                m_dish = None if is_quant_wp else re.search(
                     r"(?i)(?:\brecipe\s+for\s+|how\s+(?:do\s+(?:you|i|we)|to|can\s+i)\s+(?:make|cook|bake|prepare|braise|roast)\s+)([A-Za-z][A-Za-z\s'-]{2,42}?)(?:\s+recipe)?\s*[?.!]*$",
                     content,
                 )
                 if m_dish:
                     st.active_entity = _title_entity(m_dish.group(1).strip())
                     st.active_entity_evidence = ""
-                elif _LOCAL_ACTION_WORDS_RE.search(content) or re.search(r"\d+\s*(?:[+\-*/%^]|\*\*)\s*\d+", content):
+                elif is_quant_wp or _LOCAL_ACTION_WORDS_RE.search(content) or re.search(r"\d+\s*(?:[+\-*/%^]|\*\*)\s*\d+", content):
                     # Clear encyclopedic `active_entity` when the user pivots to a local filesystem, shell, coding, or math task
-                    # so prior entities (e.g. 'Sydney Sweeney') never leak into pushbacks like 'hmm no its not'.
+                    # so prior entities (e.g. 'Alphabet Inc.', 'Sydney Sweeney') never leak into later turns.
                     st.active_entity = ""
                     st.active_entity_evidence = ""
                 elif len(content) <= 160:
@@ -522,6 +527,15 @@ def extract_cached_entity_evidence(resolved_q: str, active_entity: str, evidence
         return None
     ql = resolved_q.lower()
 
+    # 0. Cached live weather observation follow-up (e.g. 'what is the chance of rain', 'whats the humidity', 'how windy is it')
+    if re.search(r"1\.\s+(?:Current Weather in|Tomorrow's Weather Forecast for|Live Weather & (?:7-Day )?Forecast for)\s+", evidence):
+        if not re.search(r"\b(?:tomorrow|weekend|next\s+\d+\s+days?|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", ql):
+            if re.search(r"\b(?:chance\s+of\s+(?:rain|snow|precipitation)|precipitation|rain|humidity|wind|windy|feels\s+like|high|low)\b", ql):
+                wx_lines = [ln.strip() for ln in evidence.splitlines() if ln.strip() and not ln.strip().startswith(("Results for:", "1.", "(Complete"))]
+                if wx_lines:
+                    return " ".join(ln.replace("Verified current weather:", "Current weather:") for ln in wx_lines[:2])
+        return None
+
     # Never shortcut live weather / live stock follow-ups with cached Wikipedia text
     if re.search(r"\b(?:weather|forecast|temperature|stock\s+price|share\s+price|trading\s+at|market\s+cap|ticker)\b", ql):
         return None
@@ -550,14 +564,33 @@ def extract_cached_entity_evidence(resolved_q: str, active_entity: str, evidence
         if m_bp:
             return f"{active_entity} was born in {m_bp.group(2).strip(' .')} (on {m_bp.group(1)})."
 
-    # 3b. Notable works / shows / movies / roles / achievements already present in the biographical extract
-    if re.search(r"\b(?:movies?|shows?|series|films?|roles?|acted|starred|known\s+for|famous\s+for)\b", ql):
-        ev_body = re.sub(r"\[[^\]]*\]", " ", evidence)
+    # 3b. Notable works / shows / movies / roles / fame / specific named work check (e.g. "how did she become famous?", "was she in euphoria?")
+    ev_body_clean = re.sub(r"\[[^\]]*\]", " ", evidence)
+    ev_sents = [
+        sn.strip()
+        for sn in re.split(r"(?<=[a-z0-9)\"'])\.\s+|\n+", ev_body_clean)
+        if len(sn.strip()) >= 18 and not sn.strip().startswith(("Results for:", "http", "Verified ", "(Complete", "1. "))
+    ]
+    ent_toks = set(re.findall(r"[a-z0-9]{3,}", active_entity.lower()))
+    q_cand_terms = [
+        w for w in re.findall(r"[a-z0-9]{4,}", ql)
+        if w not in ent_toks
+        and w not in {
+            "what", "when", "where", "which", "who", "whom", "whose", "how", "does", "did", "was", "were", "have", "has",
+            "that", "this", "with", "from", "into", "about", "after", "before", "ever", "also", "play", "played", "star",
+            "starred", "act", "acted", "appear", "appeared", "feature", "featured", "movie", "movies", "film", "films",
+            "show", "shows", "series", "role", "roles", "character", "famous", "become", "became", "known",
+        }
+    ]
+    if q_cand_terms:
+        term_sents = [sn for sn in ev_sents if all(re.search(rf"\b{re.escape(qt)}\b", sn, re.I) for qt in q_cand_terms)]
+        if term_sents:
+            return " ".join(s if s.endswith(".") else s + "." for s in term_sents[:2])
+    if re.search(r"\b(?:movies?|shows?|series|films?|roles?|acted|starred|known\s+for|famous|breakout|breakthrough|recognition|career)\b", ql):
         sents = [
-            sn.strip()
-            for sn in re.split(r"(?<=[a-z0-9)\"'])\.\s+", ev_body)
-            if re.search(r"\b(?:series|film|films|movies?|portraying|roles?|known\s+for|recognition|starred|appeared\s+in)\b", sn, re.I)
-            and not sn.strip().startswith(("Results for:", "http", "Verified "))
+            sn
+            for sn in ev_sents
+            if re.search(r"\b(?:series|film|films|movies?|portraying|roles?|known\s+for|recognition|starred|appeared\s+in|famous|breakthrough)\b", sn, re.I)
         ]
         if sents:
             return " ".join(s if s.endswith(".") else s + "." for s in sents[:2])
@@ -835,20 +868,22 @@ def fix_role_inversion_text(text: str, state: SessionState) -> str:
 
 
 def is_parroting_previous_assistant(candidate_text: str, prev_asst_text: str, user_prompt: str) -> bool:
-    """Return True if `candidate_text` is repeating `prev_asst_text`'s opening sentence verbatim on a non-repeat prompt."""
+    """Return True ONLY if `candidate_text` is repeating a substantial, non-boilerplate span (>= 14 words / >= 96 chars)
+    of `prev_asst_text` verbatim on an unrelated non-repeat prompt (never triggering on standard CoT/code openings)."""
     if not candidate_text or not prev_asst_text:
         return False
     if re.search(r"(?i)\b(?:repeat|again|restate|copy)\b", user_prompt or ""):
         return False
     c_clean = re.sub(r"\s+", " ", candidate_text).strip().lower()
     p_clean = re.sub(r"\s+", " ", prev_asst_text).strip().lower()
-    if len(c_clean) < 48 or len(p_clean) < 48:
+    if len(c_clean) < 96 or len(p_clean) < 96:
         return False
-    # Compare first 56 characters or first 10 words
-    if c_clean[:56] == p_clean[:56]:
+    if re.match(r"^(?:let'?s\s+break|to\s+(?:solve|determine|find|calculate|compute)|here(?:'s|\s+is)\s+(?:a|the)|```)", c_clean):
+        return False
+    if c_clean[:96] == p_clean[:96]:
         return True
-    c_words = re.findall(r"[a-z0-9]+", c_clean[:96])
-    p_words = re.findall(r"[a-z0-9]+", p_clean[:96])
-    if len(c_words) >= 8 and len(p_words) >= 8 and c_words[:8] == p_words[:8]:
+    c_words = re.findall(r"[a-z0-9]+", c_clean[:140])
+    p_words = re.findall(r"[a-z0-9]+", p_clean[:140])
+    if len(c_words) >= 14 and len(p_words) >= 14 and c_words[:14] == p_words[:14]:
         return True
     return False

@@ -78,7 +78,7 @@ export default function (pi: any) {
   });
 
   pi.registerCommand("seed_size", {
-    description: "MambaNest: live T-shirt GRPO seed width across all 10 sizes (default 800m; 80m = 1-head ~510 tok/s; 80k, 400k, 800k, 4m, 8m, 40m, 400m, 800m, 4b = 2-head heterogeneous seed + 81M experts)",
+    description: "MambaNest v2: live seed size across all 10 tiers (default 800m: 80k, 400k, 800k, 4m, 8m, 40m, 80m, 400m, 800m, 4b)",
     getArgumentCompletions: (prefix: string) => {
       const items = SEED_SIZES.filter((c) => c.startsWith(prefix.toLowerCase())).map((c) => ({ value: c, label: c }));
       return items.length ? items : null;
@@ -280,5 +280,22 @@ export default function (pi: any) {
   pi.registerCommand("status", {
     description: "MambaNest: alias for /nest (bodies, router, speed, tools, tape, memory)",
     handler: nestHandler,
+  });
+  const clearHandler = async (_args: string, ctx: any) => {
+    try {
+      await call("/control", { clear: true });
+    } catch { /* ignore if server is restarting */ }
+    if (typeof ctx?.newSession === "function") {
+      await ctx.newSession();
+    }
+    await show(ctx, true);
+  };
+  pi.registerCommand("clear", {
+    description: "MambaNest: clear chat history and reset recurrent SSM state + archival tape",
+    handler: clearHandler,
+  });
+  pi.registerCommand("reset", {
+    description: "MambaNest: alias for /clear (reset chat history, SSM state, and archival tape)",
+    handler: clearHandler,
   });
 }

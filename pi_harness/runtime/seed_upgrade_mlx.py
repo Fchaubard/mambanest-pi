@@ -1587,6 +1587,13 @@ def dual_width_seed_engine(base=None):
                     self.ban[200028],
                 )
                 lm_clean = mx.logaddexp(mx.log(w_eff_c) + lp_seed, mx.log(1.0 - w_eff_c) + lp_exp)
+                if not (in_call or in_grep_now):
+                    is_tc_c = mx.arange(lp_exp.shape[0]) == 200021
+                    cons_c = (lp_seed[200021] >= mx.array(-2.6, dtype=E.F32)) & ((lp_exp[200021] + self.ban[200021]) > mx.array(-0.15, dtype=E.F32))
+                    tc_c_val = mx.logaddexp(mx.log(mx.array(0.40, dtype=E.F32)) + lp_seed[200021], mx.log(mx.array(0.60, dtype=E.F32)) + lp_exp[200021])
+                    lm_clean = mx.where(cons_c & is_tc_c, tc_c_val, lm_clean)
+                    veto_c = (lp_seed[200021] < mx.array(-2.8, dtype=E.F32)) & (~((lp_exp[200021] + self.ban[200021]) > mx.array(-0.02, dtype=E.F32)))
+                    lm_clean = mx.where(veto_c & is_tc_c, mx.array(-12.0, dtype=E.F32), lm_clean)
                 return mx.concatenate([lm_clean[:wire_cut_clean], lp_exp[wire_cut_clean:]], axis=0)
             if big_pi_seed and (in_call or in_grep_now):
                 top_is_lw = (self.members[1] if len(self.members) > 1 else "") == "pi81m-v2r11-liveweb-grounding"
@@ -1641,8 +1648,7 @@ def dual_width_seed_engine(base=None):
             )
             if big_pi_seed:
                 return mx.where(trig_grep, mx.where(lp_top_exp[200028] > lp_exp[200028], lp_top_exp, lp_exp), lm_mix)
-            exp_top_is_tool = mx.argmax(lp_exp + self.ban) == mx.array(200021, dtype=mx.int32)
-            trig_tool = exp_top_is_tool | ((lp_exp[200021] + self.ban[200021]) > mx.array(-0.693147, dtype=E.F32))
+            trig_tool = (lp_exp[200021] + self.ban[200021]) > mx.array(-0.223144, dtype=E.F32)
             return mx.where(trig_tool | trig_grep, lp_exp, lm_mix)
 
         def _exp_align_tensors(self) -> tuple[mx.array, mx.array]:
@@ -1989,6 +1995,11 @@ def dual_width_seed_engine(base=None):
                     if clean_v7_gate:
                         w_eff_sc = self._clean_gate_eff_w(w_dyn, lp_seed, in_structured, ban_200021, ban_200028)
                         lm_clean_sc = mx.logaddexp(mx.log(w_eff_sc) + lp_seed, mx.log(1.0 - w_eff_sc) + lp_exp)
+                        cons_sc = (~in_structured) & (lp_seed[200021] >= mx.array(-2.6, dtype=E.F32)) & ((lp_exp[200021] + ban_200021) > mx.array(-0.15, dtype=E.F32))
+                        tc_sc_val = mx.logaddexp(mx.log(mx.array(0.40, dtype=E.F32)) + lp_seed[200021], mx.log(mx.array(0.60, dtype=E.F32)) + lp_exp[200021])
+                        lm_clean_sc = _set_tok_200021(lm_clean_sc, cons_sc, tc_sc_val)
+                        veto_sc = (~in_structured) & (lp_seed[200021] < mx.array(-2.8, dtype=E.F32)) & (~((lp_exp[200021] + ban_200021) > mx.array(-0.02, dtype=E.F32)))
+                        lm_clean_sc = _set_tok_200021(lm_clean_sc, veto_sc, mx.array(-12.0, dtype=E.F32))
                         lm_clean_sc = mx.concatenate([lm_clean_sc[:wire_cut_c], lp_exp[wire_cut_c:]], axis=0)
                         return self._pick(lm_clean_sc, key, recent, ban_vec=ban_v)
                     if big_pi_seed:
@@ -2022,8 +2033,7 @@ def dual_width_seed_engine(base=None):
                     if big_pi_seed:
                         lm = mx.where(trig_grep, mx.where(lp_top_exp[200028] > lp_exp[200028], lp_top_exp, lp_exp), lm_mix)
                         return self._pick(lm, key, recent, ban_vec=ban_v)
-                    exp_top_is_tool = mx.argmax(lp_exp + ban_v) == mx.array(200021, dtype=mx.int32)
-                    trig_tool = exp_top_is_tool | ((lp_exp[200021] + ban_200021) > mx.array(-0.693147, dtype=E.F32))
+                    trig_tool = (lp_exp[200021] + ban_200021) > mx.array(-0.223144, dtype=E.F32)
                     lm = mx.where(in_tool | trig_tool | trig_grep, lp_exp, lm_mix)
                     return self._pick(lm, key, recent, ban_vec=ban_v)
 
@@ -2039,6 +2049,11 @@ def dual_width_seed_engine(base=None):
                     if clean_v7_gate:
                         w_eff_b = self._clean_gate_eff_w(w_base, lp_seed, in_structured, ban_200021, ban_200028)
                         lm_mix = mx.logaddexp(mx.log(w_eff_b) + lp_seed, mx.log(1.0 - w_eff_b) + lp_exp)
+                        cons_b = (~in_structured) & (lp_seed[200021] >= mx.array(-2.6, dtype=E.F32)) & ((lp_exp[200021] + ban_200021) > mx.array(-0.15, dtype=E.F32))
+                        tc_b_val = mx.logaddexp(mx.log(mx.array(0.40, dtype=E.F32)) + lp_seed[200021], mx.log(mx.array(0.60, dtype=E.F32)) + lp_exp[200021])
+                        lm_mix = _set_tok_200021(lm_mix, cons_b, tc_b_val)
+                        veto_b = (~in_structured) & (lp_seed[200021] < mx.array(-2.8, dtype=E.F32)) & (~((lp_exp[200021] + ban_200021) > mx.array(-0.02, dtype=E.F32)))
+                        lm_mix = _set_tok_200021(lm_mix, veto_b, mx.array(-12.0, dtype=E.F32))
                         lm_mix = mx.concatenate([lm_mix[:wire_cut_c], lp_exp[wire_cut_c:]], axis=0)
                         return self._pick(lm_mix, key, recent, ban_vec=ban_v)
                     if anchor_tool and not big_special_seed:
@@ -2120,8 +2135,7 @@ def dual_width_seed_engine(base=None):
                     lm_mix = mx.logaddexp(lw_seed_t + lp_seed, lw_exp_t + lp_exp)
                 lm_mix = mx.concatenate([lm_mix[:wire_cut_c], lp_exp[wire_cut_c:]], axis=0)
                 trig_grep = (lp_exp[200028] + ban_200028) > mx.array(-0.798508, dtype=E.F32)
-                exp_top_is_tool = mx.argmax(lp_exp + ban_v) == mx.array(200021, dtype=mx.int32)
-                trig_tool = exp_top_is_tool | ((lp_exp[200021] + ban_200021) > mx.array(-0.693147, dtype=E.F32))
+                trig_tool = (lp_exp[200021] + ban_200021) > mx.array(-0.223144, dtype=E.F32)
                 lm = mx.where(in_tool | trig_tool | trig_grep, lp_exp, lm_mix)
                 return self._pick(lm, key, recent, ban_vec=ban_v)
 
@@ -2145,9 +2159,10 @@ def dual_width_seed_engine(base=None):
 
         # ── Phase 2: Lossless Speculative Decoding with exact decode-layout body_verify_m ─────────
         def _spec_enabled(self) -> bool:
+            big_bits = int((self._big_stack or {}).get("bits", 6) or 6)
             return (
                 self.is_dual_width
-                and self.seed_size in ("400m", "800m", "4b")
+                and (self.seed_size == "4b" or (self.seed_size == "800m" and big_bits >= 6))
                 and self._spec_drafter_mode not in ("", "off", "0", "none")
                 and self._spec_gamma >= 2
                 and bool(getattr(self, "fused", False))
@@ -2677,6 +2692,11 @@ def dual_width_seed_engine(base=None):
                     if clean_v7_gate:
                         w_eff_sv = self._clean_gate_eff_w(w_base, lp_seed, in_structured, ban_200021, ban_200028)
                         lm_mix = mx.logaddexp(mx.log(w_eff_sv) + lp_seed, mx.log(1.0 - w_eff_sv) + lp_exp)
+                        cons_sv = (~in_structured) & (lp_seed[200021] >= mx.array(-2.6, dtype=E.F32)) & ((lp_exp[200021] + ban_200021) > mx.array(-0.15, dtype=E.F32))
+                        tc_sv_val = mx.logaddexp(mx.log(mx.array(0.40, dtype=E.F32)) + lp_seed[200021], mx.log(mx.array(0.60, dtype=E.F32)) + lp_exp[200021])
+                        lm_mix = _set_tok_200021(lm_mix, cons_sv, tc_sv_val)
+                        veto_sv = (~in_structured) & (lp_seed[200021] < mx.array(-2.8, dtype=E.F32)) & (~((lp_exp[200021] + ban_200021) > mx.array(-0.02, dtype=E.F32)))
+                        lm_mix = _set_tok_200021(lm_mix, veto_sv, mx.array(-12.0, dtype=E.F32))
                         return mx.concatenate([lm_mix[:wire_cut_c], lp_exp[wire_cut_c:]], axis=0)
                     if anchor_tool and not big_special_seed:
                         w_anc = mx.array(0.04, dtype=E.F32)
@@ -3153,6 +3173,11 @@ def dual_width_seed_engine(base=None):
                     if clean_v7_gate:
                         w_eff_sv = self._clean_gate_eff_w(w_base, lp_seed, in_structured, ban_200021, ban_200028)
                         lm_mix = mx.logaddexp(mx.log(w_eff_sv) + lp_seed, mx.log(1.0 - w_eff_sv) + lp_exp)
+                        cons_sv = (~in_structured) & (lp_seed[200021] >= mx.array(-2.6, dtype=E.F32)) & ((lp_exp[200021] + ban_200021) > mx.array(-0.15, dtype=E.F32))
+                        tc_sv_val = mx.logaddexp(mx.log(mx.array(0.40, dtype=E.F32)) + lp_seed[200021], mx.log(mx.array(0.60, dtype=E.F32)) + lp_exp[200021])
+                        lm_mix = _set_tok_200021(lm_mix, cons_sv, tc_sv_val)
+                        veto_sv = (~in_structured) & (lp_seed[200021] < mx.array(-2.8, dtype=E.F32)) & (~((lp_exp[200021] + ban_200021) > mx.array(-0.02, dtype=E.F32)))
+                        lm_mix = _set_tok_200021(lm_mix, veto_sv, mx.array(-12.0, dtype=E.F32))
                         return mx.concatenate([lm_mix[:wire_cut_c], lp_exp[wire_cut_c:]], axis=0)
                     if anchor_tool and not big_special_seed:
                         w_anc = mx.array(0.04, dtype=E.F32)

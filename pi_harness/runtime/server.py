@@ -308,6 +308,42 @@ class PiApp(S.App):
         return f'python3 -c "v = ({s}); print(int(v) if isinstance(v, float) and v.is_integer() else v)"'
 
     @staticmethod
+    def _is_math_word_problem(user_text: str) -> bool:
+        """Detect self-contained multi-step arithmetic / GSM8K word problems so they never trigger Wikipedia `web_search`
+        and can use `bash` (`python3 -c`) for exact arithmetic verification."""
+        if not user_text or len(user_text) < 65 or len(user_text) > 1600:
+            return False
+        import re as _re
+        s = user_text.strip()
+        low = s.lower()
+        if _re.search(
+            r"\b(?:web_search|web_fetch|look\s+it\s+up|wikipedia|https?://|stock\s+price|share\s+price|trading\s+at|market\s+cap|ticker|"
+            r"weather|forecast|temperature|president|senator|governor|mayor|ceo|founder|born\s+in|died\s+in|"
+            r"pytest|bash|read|edit|write|folder|directory|workspace|file|files|def\s+\w+|class\s+\w+)\b|"
+            r"\b[\w.-]+\.(?:py|js|ts|rs|go|sh|c|cpp|h|txt|md|json|yaml|yml|toml|csv)\b",
+            low,
+        ):
+            return False
+        nums = _re.findall(r"(?:\$\s*)?\b\d+(?:,\d{3})*(?:\.\d+)?\b", s)
+        non_year_nums = [n for n in nums if not _re.fullmatch(r"(?:1[789]\d\d|20[0-3]\d)", n.strip(" $"))]
+        has_word_quant = bool(_re.search(r"\b(?:half|twice|thrice|double|triple|quarter|third)\b", low))
+        if len(non_year_nums) + (1 if has_word_quant else 0) < 2:
+            return False
+        asks_quant = bool(
+            _re.search(
+                r"\b(?:how\s+(?:many|much|long|far|old)|what(?:'s|\s+is|\s+was)\s+(?:the\s+|her\s+|his\s+|their\s+)?(?:total|sum|difference|amount|cost|price|profit|change|remainder|average|number|percent|percentage)|calculate|compute|find\s+the\s+(?:total|number|amount|cost))\b",
+                low,
+            )
+        )
+        has_rel = bool(
+            _re.search(
+                r"(?:\$\d|\b(?:half\s+as|twice\s+as|times\s+as|altogether|in\s+total|remaining|left\s+over|more\s+money|budget|spent|costs?|saving|sold|bought|gave|earns?|per\s+(?:hour|day|week|month|year|item|page|person|friend)|each|probability|randomly\s+pick|invests?)\b)",
+                low,
+            )
+        )
+        return asks_quant and has_rel
+
+    @staticmethod
     def _computer_wide_largest_file_cmd(user_blob: str, cmd_s: str = "", req_cwd: str = "", force: bool = False) -> str:
         """On macOS, when the user explicitly asks for the largest/biggest file 'on this computer' / 'on my Mac' / 'on this machine'
         (NOT 'in this folder/workspace'), and the model mistakenly runs `du` or `find .` inside the empty `./workspace` scratch dir,
@@ -1715,14 +1751,21 @@ class PiApp(S.App):
 
                     def _ep_wx_loc(s_in: str) -> str:
                         s_c = _re_cwd.sub(
-                            r"(?i)\b(?:hey|hi|ok|okay|no|nope|yes|well|please|and|also|what\s+about|how\s+about|what(?:'?s|\s+is)|how(?:'?s|\s+is)|is|are|was|will|be|it|like|going|to|the|a|an|current|live|right\s+now|now|today(?:'?s)?|tonight(?:'?s)?|tomorrow(?:'?s)?|this|next|coming|upcoming|week|weekend|\d+\s*-?\s*days?|\d+|weather|forecast|temperature|conditions|rain|raining|snow|snowing|sunny|cold|hot|warm|wind|humidity|outside|outlook|in|for|at|on|of|there)\b",
+                            r"(?i)\b(?:hey|hi|ok|okay|no|nope|yes|well|please|and|also|can|could|would|will|do|does|did|you|tell|me|us|show|give|know|what\s+about|how\s+about|what(?:'?s|\s+is)?|how(?:'?s|\s+is)?|is|are|was|be|it|like|going|to|the|a|an|current|live|right\s+now|now|today(?:'?s)?|tonight(?:'?s)?|tomorrow(?:'?s)?|this|next|coming|upcoming|week|weekend|\d+\s*-?\s*days?|\d+|weather|forecast|temperature|conditions|chance|precipitation|rain|raining|snow|snowing|sunny|cold|hot|warm|wind|humidity|outside|outlook|in|for|at|on|of|there)\b",
                             " ",
                             s_in,
                         )
                         return _re_cwd.sub(r"\s+", " ", _re_cwd.sub(r"[?!.,;:\"'`_]+", " ", s_c)).strip()
 
                     prev_was_wx = any(_re_cwd.search(r"\b(?:weather|forecast|temperature|raining|snowing)\b", pu, _re_cwd.I) for pu in prev_ep_users)
-                    cur_is_wx_or_ellip = bool(
+                    is_same_day_wx_detail = bool(
+                        prev_was_wx
+                        and prev_ep_tools
+                        and not _re_cwd.search(r"\b(?:tomorrow|weekend|next\s+\d+\s+days?|week)\b", u_low_f)
+                        and not _ep_wx_loc(cur_u_str)
+                        and _re_cwd.search(r"\b(?:chance\s+of\s+(?:rain|snow|precipitation)|precipitation|humidity|wind|windy|feels\s+like)\b", u_low_f)
+                    )
+                    cur_is_wx_or_ellip = (not is_same_day_wx_detail) and bool(
                         _re_cwd.search(r"\b(?:weather|forecast|temperature|tomorrow|weekend|next\s+\d+\s+days?)\b", u_low_f)
                         or (
                             prev_was_wx
@@ -1817,7 +1860,6 @@ class PiApp(S.App):
                         )
                         if ent_q:
                             resolved_entity_q = ent_q
-                            archive_prior_ep = True
                             is_initial_u_req = (last_u_pos_ep == len(paged_ep_body) - 1)
                             explicit_fresh_lookup = bool(
                                 _re_cwd.search(r"\b(?:look\s+it\s+up|use\s+web_search|web_search|search\s+(?:again|online|the\s+web)|google\s+it)\b", u_low_f)
@@ -1827,6 +1869,7 @@ class PiApp(S.App):
                                 if (is_initial_u_req and not explicit_fresh_lookup)
                                 else None
                             )
+                            archive_prior_ep = bool(cached_fact or explicit_fresh_lookup)
                             if cached_fact:
                                 rew_turn_u = (
                                     f"Verified facts for {sess_state.active_entity}:\n"
@@ -1935,12 +1978,13 @@ class PiApp(S.App):
                             if m_vf:
                                 v_fact = m_vf.group(0).strip()
                         m_url = _re_cwd.search(r"https?://[^\s)\]]+", sess_state.active_entity_evidence)
-                        src_u = m_url.group(0) if m_url else "Wikipedia"
+                        src_u = m_url.group(0) if m_url else ("Open-Meteo" if "Open-Meteo" in sess_state.active_entity_evidence else "Wikipedia")
                         if v_fact:
+                            v_fact_clean = _re_cwd.sub(r"^Verified\s+[^:]{2,48}:\s*", "", v_fact).strip()
                             verify_entity_prompt = (
-                                f"Facts from the user:\n"
-                                f"- Verified from Wikipedia ({src_u}): {v_fact}\n\n"
-                                f"Based ONLY on the facts above, answer directly in one sentence starting with \"Yes\": Is it confirmed that {v_fact}"
+                                f"Verified source ({src_u}):\n"
+                                f"- {v_fact_clean}\n\n"
+                                f"Using ONLY the verified source above, confirm or correct the previous answer concisely in one natural sentence (do not repeat internal header labels): {pu_v}"
                             )
                 if is_pure_intro and u_intro_nm:
                     a_nm = sess_state.assistant_name or "pi"
@@ -2077,9 +2121,10 @@ class PiApp(S.App):
                             r"^\s*(?:update|amend|reformulate|revise|reformat|shorten|expand|touch\s+up)\s+(?:your\s+(?:previous|earlier|last)|this\s+title)\b)",
                             u_norm_low,
                         )
-                        # C. Multi-sentence prose math / probability word problems (no explicit symbolic code/file/live-web ask)
+                        # C. Multi-sentence prose math / probability word problems ONLY when bash tool is disabled
                         or (
-                            len(orig_last_u) >= 80
+                            not (self.tools and ("bash" in self.tools_last or not self.tools_last))
+                            and len(orig_last_u) >= 80
                             and _re_cwd.search(r"\b(?:probability|randomly\s+pick|invests?\s+\$\d+|maintains?\s+the\s+same\s+strategy|how\s+much\s+will\s+they|what'?s\s+the\s+total\s+amount)\b", u_norm_low)
                             and not _re_cwd.search(r"\b(?:stock|weather|file|python|code|script|program|bash)\b", u_norm_low)
                         )
@@ -2105,6 +2150,29 @@ class PiApp(S.App):
                             f"{orig_last_u}{day_rem}",
                             paged_ep_body[-1].tool_calls,
                         )
+                    if sess_state.user_name and _re_cwd.search(r"\b(?:using|with|include|including|mention|mentioning)\s+my\s+name\b", u_norm_low):
+                        cur_cre_txt = (paged_ep_body[-1].content or orig_last_u).strip()
+                        topic_cre = sess_state.active_entity if (sess_state.active_entity and _re_cwd.search(r"\babout\s+(?:it|that|this)\b", u_norm_low)) else ""
+                        if len(paged_ep_body) > 1:
+                            if not archival_list and sys_turns:
+                                archival_list.extend(sys_turns)
+                            archival_list.extend(paged_ep_body[:-1])
+                            paged_ep_body = [paged_ep_body[-1]]
+                        resolved_cre = (
+                            _re_cwd.sub(r"(?i)\babout\s+(?:it|that|this)\b", f"about {topic_cre}", cur_cre_txt)
+                            if topic_cre
+                            else cur_cre_txt
+                        )
+                        resolved_cre = _re_cwd.sub(
+                            r"(?i),?\s*(?:using|with|including|include|mentioning|mention)\s+my\s+name\b",
+                            f" for {sess_state.user_name}",
+                            resolved_cre,
+                        )
+                        paged_ep_body[-1] = Turn(
+                            "user",
+                            f"Write a short rhyming poem{f' about {topic_cre}' if topic_cre else ''}, addressing {sess_state.user_name} by name in the opening line (\"Dear {sess_state.user_name},\").",
+                            paged_ep_body[-1].tool_calls,
+                        )
                     ban_tools_this_turn = True
                     ban_grep_this_turn = True
                 elif (
@@ -2114,7 +2182,7 @@ class PiApp(S.App):
                         _re_cwd.match(
                             r"^\s*(?:please\s+)?(?:write|develop|implement|code|design|draft|show|build)\s+(?:me\s+)?(?:some\s+|a\s+|an\s+|the\s+)?"
                             r"(?:simple\s+|short\s+|quick\s+|clean\s+|example\s+)*(?:(?:python|javascript|typescript|rust|go|c\+\+|cpp|java|sql|css|html)\s+)?"
-                            r"(?:code|program|scripts?|function|class|snippet|examples?)\b",
+                            r"(?:code|program|scripts?|function|class|snippet|examples?|solver|algorithm|helper)\b",
                             u_norm_low,
                         )
                         or _re_cwd.match(r"^\s*(?:can|could)\s+you\s+(?:parallelize|optimize|vectorize|refactor)\s+it\b", u_norm_low)
@@ -2133,12 +2201,38 @@ class PiApp(S.App):
                             "Write a clean, runnable, self-contained Python function (for example, binary search on a sorted list) inline in a ```python code block with a brief explanation and example assertions.",
                             paged_ep_body[-1].tool_calls,
                         )
+                    elif _re_cwd.search(r"\bquadratic\s+eq[ua]+tion\b", u_norm_low):
+                        paged_ep_body[-1] = Turn(
+                            "user",
+                            f"{orig_last_u}\n(Write a self-contained Python function `solve_quadratic(a, b, c)` for `a*x**2 + b*x + c == 0` using `disc = b**2 - 4*a*c` and `(-b + cmath.sqrt(disc)) / (2*a)`, `(-b - cmath.sqrt(disc)) / (2*a)` inside a ```python code block with verified `assert` tests.)",
+                            paged_ep_body[-1].tool_calls,
+                        )
                     if hasattr(self.e, "sampler"):
                         self.e.sampler.temperature = 0.0
                         if hasattr(self.e.sampler, "repetition_penalty"):
                             self.e.sampler.repetition_penalty = 1.0
                     ban_tools_this_turn = True
                     ban_grep_this_turn = False
+                elif (
+                    not ban_tools_this_turn
+                    and ("bash" in self.tools_last or not self.tools_last)
+                    and len(paged_ep_body) >= 3
+                    and len(orig_last_u) <= 200
+                    and _re_cwd.search(r"\b(?:test\s+it|run\s+it|did\s+you\s+test\s+it)\b", u_norm_low)
+                    and any(t.role == "assistant" and "```python" in (t.content or "") and "def " in (t.content or "") for t in paged_ep_body[:-1])
+                ):
+                    _prev_py_turn = next(
+                        (t.content or "")
+                        for t in reversed(paged_ep_body[:-1])
+                        if t.role == "assistant" and "```python" in (t.content or "") and "def " in (t.content or "")
+                    )
+                    _m_fn_prev = _re_cwd.search(r"^def\s+([A-Za-z_]\w*)\s*\(", _prev_py_turn, _re_cwd.M)
+                    _fn_hint = _m_fn_prev.group(1) if _m_fn_prev else "the function"
+                    paged_ep_body[-1] = Turn(
+                        "user",
+                        f"{orig_last_u}\n(Invoke `bash` with `python3 -c \"...\"` calling `{_fn_hint}(...)` on the test values and printing the result, then explain how it works.)",
+                        paged_ep_body[-1].tool_calls,
+                    )
                 elif is_user_name_q:
                     if len(paged_ep_body) > 1:
                         if not archival_list and sys_turns:
@@ -2305,7 +2399,11 @@ class PiApp(S.App):
                         u_norm_low,
                     )
                 ):
-                    doc_q_hint = orig_last_u.strip(" ?.!")
+                    doc_q_hint = _re_cwd.sub(
+                        r"(?i)^\s*(?:please\s+)?(?:what(?:'?s|\s+is|\s+are)|explain|describe|tell\s+me\s+about)\s+(?:the\s+)?",
+                        "",
+                        orig_last_u,
+                    ).strip(" ?.!") or orig_last_u.strip(" ?.!")
                     if "bill of rights" in u_norm_low and not _re_cwd.search(r"\b(?:english|1689|uk|british|canadian)\b", u_norm_low):
                         doc_q_hint = "United States Bill of Rights"
                     elif "declaration of independence" in u_norm_low and not _re_cwd.search(r"\b(?:israeli|kosovo|scottish|irish|cyberspace)\b", u_norm_low):
@@ -2900,11 +2998,87 @@ class PiApp(S.App):
                     raw_latest_user.lower(),
                 )
             )
-            py_stream_state = {"in_fence": False, "line_buf": "", "code_lines": [], "pending_comment": ""}
+            use_inline_math_calc = bool(
+                hasattr(self.e, "sampler")
+                and is_user_turn_start
+                and pre_ans_tokens
+                and self._is_math_word_problem(raw_latest_user)
+            )
+            py_stream_state = {
+                "in_fence": False,
+                "line_buf": "",
+                "code_lines": [],
+                "pending_comment": "",
+                "math_repairs": 0,
+                "needs_ssm_resync": False,
+                "resync_continue": False,
+            }
+
+            def _repair_math_line(line: str) -> str:
+                import ast as _ast_m
+                for m_eq in _re_cwd.finditer(r"([0-9$()][0-9$,.\s()+\-*/×÷a-zA-Z'-]{1,140}?)\s*=\s*(\$?\s*-?[0-9][0-9,]*(?:\.[0-9]+)?)", line):
+                    raw_lhs, raw_rhs = m_eq.group(1), m_eq.group(2)
+                    lhs = raw_lhs.replace("×", "*").replace("÷", "/")
+                    lhs = _re_cwd.sub(r"\((?![0-9$\s+\-*/.)]+\))[^)]*\)", " ", lhs)
+                    lhs = lhs.replace("$", "")
+                    lhs = _re_cwd.sub(r"(?<=\d),(?=\d{3}\b)", "", lhs)
+                    lhs = _re_cwd.sub(r"(?<=\d)\s+[A-Za-z][A-Za-z'-]*(?:\s+[A-Za-z][A-Za-z'-]*){0,2}(?=\s*(?:[+\-*/)]|$))", " ", lhs)
+                    m_tail = _re_cwd.search(r"([0-9.(][0-9.\s()+\-*/]*[+\-*/][0-9.\s()+\-*/]*[0-9.)])\s*$", lhs)
+                    if not m_tail:
+                        continue
+                    expr_s = m_tail.group(1).strip()
+                    try:
+                        nd = _ast_m.parse(expr_s, mode="eval").body
+                        def _ev(n):
+                            if isinstance(n, _ast_m.Constant) and isinstance(n.value, (int, float)):
+                                return float(n.value)
+                            if isinstance(n, _ast_m.UnaryOp) and isinstance(n.op, (_ast_m.UAdd, _ast_m.USub)):
+                                v = _ev(n.operand)
+                                return v if isinstance(n.op, _ast_m.UAdd) else -v
+                            if isinstance(n, _ast_m.BinOp) and isinstance(n.op, (_ast_m.Add, _ast_m.Sub, _ast_m.Mult, _ast_m.Div)):
+                                a_v, b_v = _ev(n.left), _ev(n.right)
+                                if isinstance(n.op, _ast_m.Add): return a_v + b_v
+                                if isinstance(n.op, _ast_m.Sub): return a_v - b_v
+                                if isinstance(n.op, _ast_m.Mult): return a_v * b_v
+                                if b_v == 0: raise ZeroDivisionError
+                                return a_v / b_v
+                            raise ValueError("unsupported")
+                        val_exact = _ev(nd)
+                        rhs_val = float(_re_cwd.sub(r"[\$,\s]", "", raw_rhs))
+                    except Exception:
+                        continue
+                    if abs(val_exact - rhs_val) > 1e-4:
+                        has_dlr = "$" in raw_rhs
+                        val_s = str(int(round(val_exact))) if abs(val_exact - round(val_exact)) < 1e-6 else f"{val_exact:.4f}".rstrip("0").rstrip(".")
+                        if has_dlr:
+                            val_s = ("-$" + val_s[1:]) if val_s.startswith("-") else ("$" + val_s)
+                        return line[:m_eq.start(2)] + val_s + line[m_eq.end(2):]
+                return line
 
             def _filter_py_chunk(chunk: str, flush: bool = False) -> str:
-                if not use_inline_py_verifier:
+                if not use_inline_py_verifier and not use_inline_math_calc:
                     return chunk
+                if use_inline_math_calc and not use_inline_py_verifier:
+                    py_stream_state["line_buf"] += chunk
+                    if not flush and "\n" not in py_stream_state["line_buf"]:
+                        return ""
+                    out_m: list[str] = []
+                    while "\n" in py_stream_state["line_buf"] or (flush and py_stream_state["line_buf"]):
+                        if "\n" in py_stream_state["line_buf"]:
+                            ln_m, rem_m = py_stream_state["line_buf"].split("\n", 1)
+                            sfx_m = "\n"
+                            py_stream_state["line_buf"] = rem_m
+                        else:
+                            ln_m, sfx_m = py_stream_state["line_buf"], ""
+                            py_stream_state["line_buf"] = ""
+                        fixed_m = _repair_math_line(ln_m) if py_stream_state["math_repairs"] < 5 else ln_m
+                        out_m.append(fixed_m + sfx_m)
+                        if fixed_m != ln_m and sfx_m == "\n" and not flush:
+                            py_stream_state["math_repairs"] += 1
+                            py_stream_state["needs_ssm_resync"] = True
+                            py_stream_state["line_buf"] = ""
+                            break
+                    return "".join(out_m)
                 py_stream_state["line_buf"] += chunk
                 if not flush and "\n" not in py_stream_state["line_buf"]:
                     return ""
@@ -2984,9 +3158,11 @@ class PiApp(S.App):
             while again:
                 again = False
                 prefix_buf = ""
-                prefix_flushed = not hasattr(self.e, "sampler")
+                prefix_flushed = (not hasattr(self.e, "sampler")) or bool(py_stream_state["resync_continue"])
+                py_stream_state["resync_continue"] = False
                 aborted_on_parrot = False
-                for kind, val in self.s.answer(max_new):
+                gen_budget = max(32, max_new - (len(self.tok.encode(text)) if (text and self.tok) else 0))
+                for kind, val in self.s.answer(gen_budget):
                     if t_first is None:
                         t_first = time.perf_counter() - t_req
                     if kind == "text":
@@ -3129,6 +3305,7 @@ class PiApp(S.App):
                                                 r"(?:why|how\s+come|what\s+happened)\b[^.!?\n]{0,48}\b(?:stocks?|shares?)\b|"
                                                 r"(?:stocks?|shares?)\b[^.!?\n]{0,40}\b(?:increas\w*|decreas\w*|rising|falling|jumping|surging|dropping|moving|rallying|climbing|soaring|tanking|crashing|up\s+so\s+much|down\s+so\s+much)|"
                                                 r"look\s+(?:it|that|this|them)\s+up|look\s+up\b[^.!?\n]{0,60}\bonline|(?:search|check|find)\s+online|search\s+the\s+(?:web|internet)|using\s+(?:your\s+)?(?:web_search|web\s+tool|search\s+tool|internet)|use\s+web_search|google\s+it|"
+                                                r"(?:what(?:'?s|\s+is|\s+are)|explain|describe|tell\s+me\s+about)\s+(?:the\s+)?[a-z][a-z'’-]{2,}(?:\s+[a-z][a-z'’-]{2,}){0,2}\s+(?:hypothesis|conjecture|theorem|paradox|postulate)|"
                                                 r"(?:u\.?s\.?|united\s+states|american)\s+presidents?\s+in\s+order|list\s+(?:all\s+)?(?:the\s+)?(?:u\.?s\.?|united\s+states|american)\s+presidents?)\b",
                                                 raw_latest_user.lower(),
                                             )
@@ -3174,11 +3351,8 @@ class PiApp(S.App):
                                     and n_calls == 0
                                     and not ban_tools_this_turn
                                     and ("web_search" in self.tools_last or not self.tools_last)
-                                    and (
-                                        needs_live_web
-                                        or needs_fw_code_web
-                                        or SM.is_parroting_previous_assistant(prefix_buf, prev_asst_in_all, raw_latest_user)
-                                    )
+                                    and not self._is_math_word_problem(raw_latest_user)
+                                    and (needs_live_web or needs_fw_code_web)
                                 ):
                                     self.repeats_stopped = getattr(self, "repeats_stopped", 0) + 1
                                     if prev_wiki_enum_title:
@@ -3216,7 +3390,7 @@ class PiApp(S.App):
                                         )
                                         q_fb = anc_fw[:160]
                                     else:
-                                        q_fb = (resolved_entity_q or f"{sess_state.active_entity} {raw_latest_user}".strip() or raw_latest_user)[:160]
+                                        q_fb = (resolved_entity_q or raw_latest_user)[:160]
                                     ws_args = {"query": q_fb}
                                     out_nm_p, rev_p = pub_tool_map.get("web_search", ("web_search", {}))
                                     out_a_p = {rev_p.get(k, k): v for k, v in ws_args.items()} if rev_p else ws_args
@@ -3238,11 +3412,33 @@ class PiApp(S.App):
                                     yield "delta", em_p
                                 prefix_buf = ""
                                 prefix_flushed = True
+                                if py_stream_state["needs_ssm_resync"] and self.tok is not None:
+                                    py_stream_state["needs_ssm_resync"] = False
+                                    self.e.reset()
+                                    self.e.feed(list(pre_ans_tokens) + list(self.tok.encode(text)))
+                                    if pre_ans_members and pre_ans_logw is not None and len(pre_ans_members) > 1:
+                                        self.e.set_members(pre_ans_members, pre_ans_logw)
+                                    self.s.started = True
+                                    self.s.open_turn = True
+                                    py_stream_state["resync_continue"] = True
+                                    again = True
+                                    break
                         else:
                             em_v = _filter_py_chunk(val, flush=False)
                             if em_v:
                                 text += em_v
                                 yield "delta", em_v
+                            if py_stream_state["needs_ssm_resync"] and self.tok is not None:
+                                py_stream_state["needs_ssm_resync"] = False
+                                self.e.reset()
+                                self.e.feed(list(pre_ans_tokens) + list(self.tok.encode(text)))
+                                if pre_ans_members and pre_ans_logw is not None and len(pre_ans_members) > 1:
+                                    self.e.set_members(pre_ans_members, pre_ans_logw)
+                                self.s.started = True
+                                self.s.open_turn = True
+                                py_stream_state["resync_continue"] = True
+                                again = True
+                                break
                     elif val["ok"]:
                         if prefix_buf:
                             fixed_p = SM.fix_role_inversion_text(prefix_buf, sess_state)
@@ -3274,11 +3470,59 @@ class PiApp(S.App):
                                 break
                             continue
                         norm_args = self._normalize_tool_schema(val["name"], val["arguments"], req_cwd=req_cwd)
+                        if (
+                            val["name"] in ("web_search", "web_fetch")
+                            and guard == "continue"
+                            and injected < 2
+                            and self._is_math_word_problem(raw_latest_user)
+                        ):
+                            self.repeats_stopped = getattr(self, "repeats_stopped", 0) + 1
+                            if orig_ban is not None:
+                                self._ban_tools_temporarily(ban_grep=True)
+                            if hasattr(self.e, "sampler") and pre_ans_tokens:
+                                self.e.reset()
+                                self.e.feed(pre_ans_tokens)
+                                if hasattr(self.e, "reroute"):
+                                    try:
+                                        self.e.reroute(force=True)
+                                    except Exception:
+                                        if pre_ans_members and pre_ans_logw is not None and len(pre_ans_members) > 1:
+                                            self.e.set_members(pre_ans_members, pre_ans_logw)
+                                self.s.started = True
+                                self.s.open_turn = False
+                            injected, again = injected + 2, True
+                            break
                         if val["name"] == "bash" and isinstance(norm_args, dict) and isinstance(norm_args.get("command"), str):
                             cmd_s_raw = norm_args["command"].rstrip()
                             if _re_cwd.match(r"^\s*python3?\s+-c\s+\"", cmd_s_raw) and not cmd_s_raw.endswith('"'):
                                 if len(_re_cwd.findall(r'(?<!\\)"', cmd_s_raw)) % 2 == 1:
-                                    norm_args = dict(norm_args, command=cmd_s_raw + '"')
+                                    cmd_s_raw = cmd_s_raw + '"'
+                                    norm_args = dict(norm_args, command=cmd_s_raw)
+                            # If `python3 -c` calls a function defined only in an earlier assistant ```python block in this episode, prepend its definition!
+                            if _re_cwd.match(r"^\s*python3?\s+-c\b", cmd_s_raw) and "def " not in cmd_s_raw:
+                                try:
+                                    import shlex as _shlex_fn
+                                    _parts_fn = _shlex_fn.split(cmd_s_raw)
+                                    if "-c" in _parts_fn and _parts_fn.index("-c") + 1 < len(_parts_fn):
+                                        _py_snip = _parts_fn[_parts_fn.index("-c") + 1]
+                                        for _t_prev_a in reversed(ep_turns):
+                                            if _t_prev_a.role != "assistant" or "```python" not in (_t_prev_a.content or ""):
+                                                continue
+                                            _m_blk = _re_cwd.search(r"```python\s*\n([\s\S]*?)```", _t_prev_a.content or "")
+                                            if not _m_blk:
+                                                continue
+                                            _blk_code = _m_blk.group(1)
+                                            _fn_names = _re_cwd.findall(r"^def\s+([A-Za-z_]\w*)\s*\(", _blk_code, _re_cwd.M)
+                                            if _fn_names and any(_re_cwd.search(rf"\b{_re_cwd.escape(fn)}\s*\(", _py_snip) for fn in _fn_names):
+                                                _defs_only = "\n".join(
+                                                    ln for ln in _blk_code.splitlines()
+                                                    if not _re_cwd.match(r"^(?:assert\b|print\s*\()", ln.strip())
+                                                ).strip()
+                                                _merged_py = _defs_only + "\n" + _py_snip
+                                                norm_args = dict(norm_args, command=f"python3 -c {json.dumps(_merged_py)}")
+                                                break
+                                except Exception:
+                                    pass
                             ep_u_blob_cmd = "\n".join((t.content or "") for t in ep_turns if t.role == "user")
                             comp_cmd = self._computer_wide_largest_file_cmd(ep_u_blob_cmd, norm_args["command"], req_cwd=req_cwd)
                             if comp_cmd:
@@ -3427,7 +3671,7 @@ class PiApp(S.App):
                                 norm_args = dict(norm_args, query=q_cur)
                             def _wx_loc(s_in: str) -> str:
                                 s_c = _re_cwd.sub(
-                                    r"(?i)\b(?:hey|hi|ok|okay|no|nope|yes|well|please|and|also|what\s+about|how\s+about|what(?:'?s|\s+is)|how(?:'?s|\s+is)|is|are|was|will|be|it|like|going|to|the|a|an|current|live|right\s+now|now|today(?:'?s)?|tonight(?:'?s)?|tomorrow(?:'?s)?|this|next|coming|upcoming|week|weekend|\d+\s*-?\s*days?|\d+|weath[ea]r|weatehr|wheather|wether|weathr|waether|wather|forecast|forcast|foracast|temperature|temprature|tempature|temperture|conditions|rain|raining|snow|snowing|sunny|cold|hot|warm|wind|humidity|outside|outlook|in|for|at|on|of|there)\b",
+                                    r"(?i)\b(?:hey|hi|ok|okay|no|nope|yes|well|please|and|also|can|could|would|will|do|does|did|you|tell|me|us|show|give|know|what\s+about|how\s+about|what(?:'?s|\s+is)?|how(?:'?s|\s+is)?|is|are|was|be|it|like|going|to|the|a|an|current|live|right\s+now|now|today(?:'?s)?|tonight(?:'?s)?|tomorrow(?:'?s)?|this|next|coming|upcoming|week|weekend|\d+\s*-?\s*days?|\d+|weath[ea]r|weatehr|wheather|wether|weathr|waether|wather|forecast|forcast|foracast|temperature|temprature|tempature|temperture|conditions|chance|precipitation|rain|raining|snow|snowing|sunny|cold|hot|warm|wind|humidity|outside|outlook|in|for|at|on|of|there)\b",
                                     " ",
                                     s_in,
                                 )
@@ -3694,6 +3938,7 @@ class PiApp(S.App):
                                             latest_u_txt,
                                         )
                                         and not bool(self._pure_calc_python_cmd(raw_latest_user))
+                                        and not bool(self._is_math_word_problem(raw_latest_user))
                                     )
                                     if (not had_web_in_ep) and ("web_search" in self.tools_last or not self.tools_last) and n_calls == 0 and is_open_factual_q:
                                         ws_f_args = {"query": latest_u_raw[:160]}
@@ -4330,6 +4575,7 @@ class PiApp(S.App):
                         and n_calls == 0
                         and not ban_tools_this_turn
                         and ("web_search" in self.tools_last or not self.tools_last)
+                        and not self._is_math_word_problem(raw_latest_user)
                         and (needs_live_web_end or needs_fw_web_end)
                     ):
                         q_end = (

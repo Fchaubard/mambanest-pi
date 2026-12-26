@@ -213,6 +213,9 @@ def active_episode_start_idx(turns: Sequence) -> int:
             r"^\s*(?:and\s+|what\s+about\s+|how\s+about\s+)?(?:in|for|at)\s+[A-Za-z]{2,}|"
             r"not\s+funny|tell\s+me\s+another|another\s+one|"
             r"use\s+web_search|web_search|look\s+it\s+up|check\s+online|google\s+it|search\s+for\s+it|"
+            r"(?:about|for|with|using|test|testing|run|running|call|calling|debug|explain)\s+(?:it|that|this|them|her|him)\b|"
+            r"does\s+(?:it|that|this)\s+work|did\s+you\s+test\s+(?:it|that|this)|how\s+does\s+(?:it|that|this)\s+work|"
+            r"chance\s+of\s+(?:rain|snow|precipitation)|"
             r"filepath|file\s+path|full\s+path|absolute\s+path)\b|"
             r"^\s*(?:\?+|what\s*\?*|huh\s*\?*|why\s*\?*|how\s*\?*|really\s*\?*)\s*$)",
             re.IGNORECASE,
@@ -331,13 +334,15 @@ def active_episode_start_idx(turns: Sequence) -> int:
         # 3b. Emphatic follow-up / exasperation ('whats the weather!!??') or short elliptical topic retry sharing domain noun with turns[prev_u]
         if len(words) <= 10 and re.search(r"[!?]{2,}", txt):
             continue
-        if len(words) <= 8:
+        if len(words) <= 9:
             prev_u_low = (getattr(turns[prev_u], "content", "") or "").lower()
-            shared_dom = any(
+            wx_dom = ("weather", "forecast", "temperature", "rain", "raining", "precipitation", "precip", "snow", "wind", "humidity", "sunny", "cloudy", "overcast")
+            both_wx = any(w in low for w in wx_dom) and any(w in prev_u_low for w in wx_dom)
+            shared_dom = both_wx or any(
                 dw in low and dw in prev_u_low
-                for dw in ("weather", "forecast", "temperature", "rain", "snow", "stock", "share", "price", "market", "recipe", "amendment", "bill", "declaration")
+                for dw in ("stock", "share", "price", "market", "recipe", "amendment", "bill", "declaration")
             )
-            if shared_dom and len(words) <= len(prev_u_low.split()):
+            if shared_dom and (both_wx or len(words) <= len(prev_u_low.split())):
                 continue
         # 4. Short 1-to-4 word reactions/acknowledgments ("fuck ya", "thanks!", "nice one") that are NOT standalone wh-/command queries
         if len(words) <= 4 and not re.match(

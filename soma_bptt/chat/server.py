@@ -230,7 +230,7 @@ class App:
         """Settings for every later answer (the per-request fields of a completion change one answer only)."""
         if not isinstance(body, dict):
             raise ValueError("the body must be a JSON object")
-        known = {"k", "seed_size", "seed_weight", "reroute", "reroute_every", "route_now", "tools", "tape", "first_route", "weights", "temperature", "min_p", "top_k", "repetition_penalty", "seed", "max_tokens"}
+        known = {"k", "seed_size", "seed_weight", "reroute", "reroute_every", "route_now", "tools", "tape", "first_route", "weights", "temperature", "min_p", "top_k", "repetition_penalty", "seed", "max_tokens", "clear"}
         unknown = sorted(set(body) - known)
         if unknown:
             raise ValueError(f"unknown setting {unknown[0]!r}; the settings are {', '.join(sorted(known))}")
@@ -239,6 +239,19 @@ class App:
 
     def _control_impl(self, body: dict) -> dict:
         with self.lock:
+            if body.get("clear"):
+                self.hist = []
+                if hasattr(self.s, "set_archival_turns"):
+                    self.s.set_archival_turns(())
+                self.s.reset()
+                self.e.reset()
+                for attr, val in (("greps", 0), ("grep_hits", 0), ("_ep_decode_tokens", 0), ("_ep_decode_seconds", 0.0)):
+                    if hasattr(self, attr):
+                        setattr(self, attr, val)
+                if len(body) == 1:
+                    return self.status()
+            if any(body.get(k_chg) is not None for k_chg in ("k", "seed_size", "seed_weight", "weights", "tools", "tape", "route_now")):
+                self.hist = []
             self._apply(body)
             if body.get("seed_size") is not None or body.get("seed_weight") is not None:
                 if not hasattr(self.e, "set_seed_size"):
@@ -288,7 +301,7 @@ class App:
                     for bi in ban_ids:
                         banv[int(bi)] = float("-inf")
                     self.e.ban = mx.array(banv, dtype=mx.float32)
-            if (body.get("k") is not None or body.get("route_now") or body.get("weights") is not None) and self.e.pos > 0 and self.e.k > 1 and self.e.router is not None:
+            if (body.get("k") is not None or body.get("seed_size") is not None or body.get("route_now") or body.get("weights") is not None) and self.e.pos > 0 and self.e.k > 1 and self.e.router is not None:
                 self.e.reroute(force=True)
         return self.status()
 
