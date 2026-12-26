@@ -1502,7 +1502,8 @@ const WIKI_GENERIC_STOPS = new Set([
   "his", "her", "its", "take", "took", "taken", "give", "gave", "given", "first", "last", "most", "some",
   "year", "years", "month", "months", "day", "days", "date", "time", "hours", "number", "name", "title",
   "according", "work", "published", "publish", "established", "establish", "introduced", "introduction",
-  "release", "released", "born", "birth", "birthday", "bday", "age", "old", "part", "list",
+  "release", "released", "born", "birth", "birthday", "bday", "birthplace", "place", "age", "old", "part", "list",
+  "biography", "bio", "overview", "summary", "definition", "meaning", "wikipedia", "explain", "tell",
 ]);
 
 function extractRelevantWikipediaPassages(fullText: string, query: string, title: string, maxChars = 1350): string {
@@ -1513,8 +1514,8 @@ function extractRelevantWikipediaPassages(fullText: string, query: string, title
     .split(/[^a-z0-9]+/)
     .filter((w) => (w.length >= 3 || /^\d+$/.test(w)) && !WIKI_GENERIC_STOPS.has(w));
   const predTokens = qTokens.filter((w) => !titleWords.has(w));
-  const scoreTokens = predTokens.length ? predTokens : qTokens;
-  if (!scoreTokens.length) return "";
+  if (!predTokens.length) return "";
+  const scoreTokens = predTokens;
 
   // MediaWiki `explaintext=1` separates paragraphs by a SINGLE `\n`!
   const rawParas = fullText

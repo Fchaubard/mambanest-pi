@@ -48,16 +48,18 @@ TSHIRT_RELEASE_SUBDIR = os.environ.get("MAMBANEST_TSHIRT_SUBDIR", "tshirt_seeds_
 TSHIRT_LEGACY_SUBDIR = "tshirt_seeds_grpo_v7"
 TSHIRT_FALLBACK_SUBDIRS = ("tshirt_seeds_grpo_v10", "tshirt_seeds_sft_v10", "tshirt_seeds_grpo_v9", "tshirt_seeds_grpo_v7", "tshirt_seeds_grpo_v5_r4", "tshirt_seeds_grpo_v5_r3", "tshirt_seeds_grpo_v3", "tshirt_seeds_sft")
 DUAL_WIDTH_GATE_FILE = "dual_width_gate_mlp64.safetensors"
-GATE_TRAINED_SIZES = frozenset({"40m", "400m", "800m", "4b"})
+GATE_TRAINED_SIZES = frozenset({"40m", "80m", "400m", "800m", "4b"})
 V10_GATE_BOUNDS = {
     # Capacity-proportional priors S / (S + 3 * 81M): (prior_w, floor_w, conf_floor_w, ceil_w)
     "40m": (0.15, 0.08, 0.14, 0.25),
+    "80m": (0.50, 0.45, 0.58, 0.92),
     "400m": (0.62, 0.45, 0.76, 0.93),
     "800m": (0.74, 0.55, 0.86, 0.96),
     "4b": (0.88, 0.75, 0.95, 0.985),
 }
 GATE_SEED_PRIORS = {
     "40m": 0.35,
+    "80m": 0.50,
     "400m": 0.58,
     "800m": 0.68,
     "4b": 0.75,
@@ -862,8 +864,19 @@ def dual_width_seed_engine(base=None):
             if len(args) >= 2:
                 self._wire_80m_grpo_seed_body(args[1], eager=(target_size == "80m"))
             super().__init__(*args, **kw)
-            if target_size != "80m":
-                self.set_seed_size(target_size)
+            if target_size != "80m" or self._80m_is_v10_dual():
+                self.set_seed_size(target_size, _force=True)
+
+        def _80m_is_v10_dual(self) -> bool:
+            """True when `tshirt_seeds_grpo_v10/80m/meta.json` has `v10_post_trained: true` (own trained `200019..200031` wire rows + `DualWidthGateMLP64`)."""
+            m = self._meta_80m
+            if m is None:
+                try:
+                    m = self.tshirt_store.meta("80m")
+                    self._meta_80m = m
+                except Exception:
+                    return False
+            return bool((m or {}).get("v10_post_trained", False))
 
         def _wire_80m_grpo_seed_body(self, get_body_fn, eager: bool = False) -> None:
             """Point slot-0 `get_body('seed')` in 1-head `80m` `HiddenEngine` mode to `tshirt_seeds_grpo/80m/body_int6.safetensors`."""
@@ -889,7 +902,7 @@ def dual_width_seed_engine(base=None):
 
         @property
         def is_dual_width(self) -> bool:
-            return self.seed_size != "80m"
+            return self._big_stack is not None
 
         def _need(self) -> list[int]:
             if isinstance(self.combiner, HiddenCombinerMLX):
@@ -1089,19 +1102,19 @@ def dual_width_seed_engine(base=None):
                 return None
             return {k: v[1:] for k, v in full_slots.items()}
 
-        def set_seed_size(self, size: str, seed_weight: Optional[float] = None) -> dict:
+        def set_seed_size(self, size: str, seed_weight: Optional[float] = None, _force: bool = False) -> dict:
             """Hot-swap `/seed_size 8m | 40m | 80m | 400m | 800m | 4b` live, catching up state on current window if mid-chat."""
             target = normalize_seed_size(size)
             if seed_weight is not None:
                 self._big_seed_weight_override = float(np.clip(float(seed_weight), 0.01, 0.99))
 
-            if target == self.seed_size:
+            if (not _force) and target == self.seed_size and (target != "80m" or self.is_dual_width == self._80m_is_v10_dual()):
                 return self.seed_status()
 
             t0 = time.perf_counter()
             ctx = list(self.tokens[self.win_start :])
-            if target == "80m":
-                # Switching from heterogeneous T-shirt seed back to 1-head 80m HiddenEngine (with GRPO 80m seed body)
+            if target == "80m" and not self._80m_is_v10_dual():
+                # Legacy 1-head 80m HiddenEngine (when 80m shares the exact 81M head wire rows)
                 self._wire_80m_grpo_seed_body(self.get_body, eager=True)
                 cur_members = list(self.members)
                 cur_logw = np.array(self.logw, dtype=np.float32)
@@ -1128,10 +1141,10 @@ def dual_width_seed_engine(base=None):
                 super().set_members(cur_members, cur_logw, rebuild_all=True)
                 return dict(self.seed_status(), switch_seconds=round(time.perf_counter() - t0, 3), caught_up_tokens=len(ctx))
 
-            # Load upgraded T-shirt seed (`400m`, `800m`, or `4b`)
-            was_80m = (self.seed_size == "80m")
-            old_80m_states = self.states if was_80m else None
-            old_80m_h = self.h if was_80m else None
+            # Load dual-head T-shirt seed (`80m` v10, `400m`, `800m`, `4b`, or sub-80m `80k..40m`)
+            was_1head = not self.is_dual_width
+            old_80m_states = self.states if was_1head else None
+            old_80m_h = self.h if was_1head else None
             old_members = list(self.members)
             old_logw = np.array(self.logw, dtype=np.float32)
 
@@ -1150,11 +1163,11 @@ def dual_width_seed_engine(base=None):
                 exp_stack = E.stack_bodies([self.get_body(m) for m in exp_names])
                 exp_align = self._compute_exp_align_slots(exp_names)
                 exp_logw = mx.array(old_logw[1:], dtype=E.F32)
-                if was_80m and old_80m_states is not None:
+                if was_1head and old_80m_states is not None:
                     # Reuse live expert states directly from slots 1..k-1 without re-prefilling experts!
                     exp_states = [(c[1:], s[1:]) for c, s in old_80m_states]
                     exp_h = old_80m_h[1:] if old_80m_h is not None else None
-                elif not was_80m and self._exp_states is not None:
+                elif not was_1head and self._exp_states is not None:
                     exp_states = self._exp_states
                     exp_h = self._exp_h
                 elif ctx:
@@ -1530,7 +1543,7 @@ def dual_width_seed_engine(base=None):
             pi_trained = bool((self._big_meta or {}).get("pi_post_trained", False))
             special_trained = _has_trained_special_rows(self._big_meta)
             legacy_seed = bool((self._big_meta or {}).get("remote_legacy", False))
-            big_pi_seed = pi_trained and (self.seed_size in ("400m", "800m", "4b"))
+            big_pi_seed = pi_trained and ((self.seed_size in ("400m", "800m", "4b")) or (self._is_v10_clean_seed() and self.seed_size == "80m"))
             big_special_seed = big_pi_seed and special_trained and not legacy_seed
             if in_grep_now and not big_special_seed:
                 return lp_exp
@@ -1556,6 +1569,10 @@ def dual_width_seed_engine(base=None):
                 )
             else:
                 w_dyn = mx.array(self.active_seed_weight(), dtype=E.F32)
+            if big_special_seed and self._clean_gate_enabled():
+                wire_cut_clean = 200032
+                lm_clean = mx.logaddexp(mx.log(w_dyn) + lp_seed, mx.log(1.0 - w_dyn) + lp_exp)
+                return mx.concatenate([lm_clean[:wire_cut_clean], lp_exp[wire_cut_clean:]], axis=0)
             if big_pi_seed and (in_call or in_grep_now):
                 top_is_lw = (self.members[1] if len(self.members) > 1 else "") == "pi81m-v2r11-liveweb-grounding"
                 t_fl = (0.95 if top_is_lw else 0.85) if self.seed_size in ("800m", "4b") else 0.72
@@ -1659,7 +1676,7 @@ def dual_width_seed_engine(base=None):
             pi_trained = bool((self._big_meta or {}).get("pi_post_trained", False))
             special_trained = _has_trained_special_rows(self._big_meta)
             legacy_seed = bool((self._big_meta or {}).get("remote_legacy", False))
-            big_pi_seed = pi_trained and (self.seed_size in ("400m", "800m", "4b"))
+            big_pi_seed = pi_trained and ((self.seed_size in ("400m", "800m", "4b")) or (self._is_v10_clean_seed() and self.seed_size == "80m"))
             big_special_seed = big_pi_seed and special_trained and not legacy_seed
 
             exp_only = list(self.members[1:])
@@ -1736,7 +1753,7 @@ def dual_width_seed_engine(base=None):
             pi_trained = bool((self._big_meta or {}).get("pi_post_trained", False))
             special_trained = _has_trained_special_rows(self._big_meta)
             legacy_seed = bool((self._big_meta or {}).get("remote_legacy", False))
-            big_pi_seed = pi_trained and (self.seed_size in ("400m", "800m", "4b"))
+            big_pi_seed = pi_trained and ((self.seed_size in ("400m", "800m", "4b")) or (self._is_v10_clean_seed() and self.seed_size == "80m"))
             big_special_seed = big_pi_seed and special_trained and not legacy_seed
             clean_v7_gate = big_special_seed and self._clean_gate_enabled()
             has_nondiag_align = bool(
@@ -1954,6 +1971,10 @@ def dual_width_seed_engine(base=None):
                     else:
                         w_dyn = w_s_t
                         h_s = -mx.sum(mx.exp(lp_seed) * lp_seed)
+                    if clean_v7_gate:
+                        lm_clean_sc = mx.logaddexp(mx.log(w_dyn) + lp_seed, mx.log(1.0 - w_dyn) + lp_exp)
+                        lm_clean_sc = mx.concatenate([lm_clean_sc[:wire_cut_c], lp_exp[wire_cut_c:]], axis=0)
+                        return self._pick(lm_clean_sc, key, recent, ban_vec=ban_v)
                     if big_pi_seed:
                         t_fl_sc = mx.where(is_grounded_top & (mx.array(self.seed_size in ("800m", "4b"))), mx.array(0.95, dtype=E.F32), mx.array(0.85 if self.seed_size in ("800m", "4b") else 0.72, dtype=E.F32))
                         w_dyn_in = mx.maximum(w_dyn, t_fl_sc)
@@ -2128,7 +2149,8 @@ def dual_width_seed_engine(base=None):
             try:
                 use_draft_int4 = (mode in ("80m", "40m", "8m")) and (os.environ.get("MAMBANEST_SPEC_DRAFT_INT4", "1") != "0")
                 if mode in ("80m", "80m_k4"):
-                    body_p, _head_p, meta = self.tshirt_store.ensure_files("80m", quiet=True)
+                    body_p, head_p, meta = self.tshirt_store.ensure_files("80m", quiet=True)
+                    use_own_80m_head = bool((meta or {}).get("v10_post_trained", False)) and head_p.is_file()
                     if use_draft_int4:
                         prev_q = os.environ.get("MAMBANEST_QUANT")
                         os.environ["MAMBANEST_QUANT"] = "int4"
@@ -2139,8 +2161,9 @@ def dual_width_seed_engine(base=None):
                                 os.environ.pop("MAMBANEST_QUANT", None)
                             else:
                                 os.environ["MAMBANEST_QUANT"] = prev_q
-                        arr = self.head["arrays"]
-                        h_bits = self.head["bits"]
+                        src_h = E.load_head(head_p, self.dt) if use_own_80m_head else self.head
+                        arr = src_h["arrays"]
+                        h_bits = src_h["bits"]
                         hf = (
                             mx.dequantize(arr[0], arr[1], arr[2], group_size=E.GROUP, bits=h_bits).astype(mx.float16)
                             if h_bits
@@ -2154,7 +2177,7 @@ def dual_width_seed_engine(base=None):
                         mx.eval(d_body, d_head)
                     else:
                         d_body = E.load_body(body_p, self.dt)
-                        d_head = self.head  # Share 218 MB 1024-d int8 head -> ZERO extra head RAM!
+                        d_head = E.load_head(head_p, self.dt) if use_own_80m_head else self.head
                     d_dim = int(self.d)
                 elif mode in ("40m", "8m"):
                     if use_draft_int4:
@@ -2493,7 +2516,7 @@ def dual_width_seed_engine(base=None):
             pi_trained = bool((self._big_meta or {}).get("pi_post_trained", False))
             special_trained = _has_trained_special_rows(self._big_meta)
             legacy_seed = bool((self._big_meta or {}).get("remote_legacy", False))
-            big_pi_seed = pi_trained and (self.seed_size in ("400m", "800m", "4b"))
+            big_pi_seed = pi_trained and ((self.seed_size in ("400m", "800m", "4b")) or (self._is_v10_clean_seed() and self.seed_size == "80m"))
             big_special_seed = big_pi_seed and special_trained and not legacy_seed
             clean_v7_gate = big_special_seed and self._clean_gate_enabled()
             has_nondiag_align = bool(
@@ -2853,7 +2876,7 @@ def dual_width_seed_engine(base=None):
             pi_trained = bool((self._big_meta or {}).get("pi_post_trained", False))
             special_trained = _has_trained_special_rows(self._big_meta)
             legacy_seed = bool((self._big_meta or {}).get("remote_legacy", False))
-            big_pi_seed = pi_trained and (self.seed_size in ("400m", "800m", "4b"))
+            big_pi_seed = pi_trained and ((self.seed_size in ("400m", "800m", "4b")) or (self._is_v10_clean_seed() and self.seed_size == "80m"))
             big_special_seed = big_pi_seed and special_trained and not legacy_seed
             clean_v7_gate = big_special_seed and (not post_grep_hit) and self._clean_gate_enabled()
             has_nondiag_align = bool(
@@ -3331,8 +3354,9 @@ def dual_width_seed_engine(base=None):
             pi_trained = bool((self._big_meta or {}).get("pi_post_trained", False))
             special_trained = _has_trained_special_rows(self._big_meta)
             legacy_seed = bool((self._big_meta or {}).get("remote_legacy", False))
-            big_pi_seed = pi_trained and (self.seed_size in ("400m", "800m", "4b"))
+            big_pi_seed = pi_trained and ((self.seed_size in ("400m", "800m", "4b")) or (self._is_v10_clean_seed() and self.seed_size == "80m"))
             big_special_seed = big_pi_seed and special_trained and not legacy_seed
+            clean_v7_gate = big_special_seed and self._clean_gate_enabled()
             has_nondiag_align = bool(
                 self._exp_align_slots is not None
                 and any(k in self._exp_align_slots for k in ("U", "V", "W"))
@@ -3342,6 +3366,7 @@ def dual_width_seed_engine(base=None):
                 "spec_sc_verify_v1",
                 gamma,
                 post_grep_hit,
+                clean_v7_gate,
                 use_gate,
                 pi_trained,
                 special_trained,
@@ -3483,6 +3508,9 @@ def dual_width_seed_engine(base=None):
                 else:
                     w_dyn = w_s_t
                     h_s = -mx.sum(mx.exp(lp_seed) * lp_seed)
+                if clean_v7_gate:
+                    lm_clean_v = mx.logaddexp(mx.log(w_dyn) + lp_seed, mx.log(1.0 - w_dyn) + lp_exp)
+                    return mx.concatenate([lm_clean_v[:wire_cut_c], lp_exp[wire_cut_c:]], axis=0)
                 if big_pi_seed:
                     t_fl_sc = mx.where(is_grounded_top & (mx.array(self.seed_size in ("800m", "4b"))), mx.array(0.95, dtype=E.F32), mx.array(0.85 if self.seed_size in ("800m", "4b") else 0.72, dtype=E.F32))
                     w_dyn_in = mx.maximum(w_dyn, t_fl_sc)
@@ -4501,7 +4529,8 @@ def dual_width_seed_engine(base=None):
                     )
                     lp_mix = mx.logaddexp(mx.log(w_vec) + lp_b, mx.log(1.0 - w_vec) + lp_e)
                     pi_tr_sc = bool((self._big_meta or {}).get("pi_post_trained", False))
-                    score_wire_cut = 200027 if (pi_tr_sc and spec_tr and self.seed_size in ("400m", "800m", "4b")) else 200021
+                    v10_sc = bool((self._big_meta or {}).get("v10_post_trained", False))
+                    score_wire_cut = 200032 if v10_sc else (200027 if (pi_tr_sc and spec_tr and self.seed_size in ("400m", "800m", "4b")) else 200021)
                     lp_mix = mx.where(y >= score_wire_cut, lp_e, lp_mix)
                 else:
                     lp_mix = mx.logaddexp(
