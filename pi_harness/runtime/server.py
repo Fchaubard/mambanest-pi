@@ -1800,13 +1800,24 @@ class PiApp(S.App):
                     pre_paged_grep = 1
                     pre_paged_grep_hits = int(bool(sess_state.user_name))
                 elif is_datetime_q:
-                    now_str = _dt_now.datetime.now().strftime("%A, %B %d, %Y (%I:%M %p)").replace(" 0", " ")
+                    now_dt = _dt_now.datetime.now()
+                    now_str = now_dt.strftime("%A, %B %d, %Y (%I:%M %p)").replace(" 0", " ")
+                    date_only = now_dt.strftime("%A, %B %d, %Y").replace(" 0", " ")
+                    if len(paged_ep_body) > 1:
+                        if not archival_list and sys_turns:
+                            archival_list.extend(sys_turns)
+                        archival_list.extend(paged_ep_body[:-1])
+                        paged_ep_body = [paged_ep_body[-1]]
+                    wants_time_q = bool(_re_cwd.search(r"\btime\b", u_norm_low))
+                    ans_lead = f"The current local date and time is {now_str}" if wants_time_q else f"Today's date is {date_only}"
                     paged_ep_body[-1] = Turn(
                         "user",
-                        f"Current local system clock: {now_str}.\n\n"
-                        f"Using the exact system clock above, answer directly in one sentence: {orig_last_u}",
+                        f"Facts from the local system clock:\n- {ans_lead}.\n\n"
+                        f"State the exact date/time above directly in one short sentence starting with \"{'The current' if wants_time_q else 'Today'}\": {orig_last_u}",
                         paged_ep_body[-1].tool_calls,
                     )
+                    if hasattr(self.e, "sampler"):
+                        self.e.sampler.temperature = 0.0
                     ban_tools_this_turn = True
                     ban_grep_this_turn = True
                 elif meta_chat_prompt:
@@ -1867,12 +1878,15 @@ class PiApp(S.App):
                             bullets_f = f"- {joined_mf}"
                         else:
                             bullets_f = "\n".join(f"- {mf}" for mf in matched_facts)
+                        lead_hint = "Your " if all(mf.startswith("Your ") for mf in matched_facts) else "You"
                         paged_ep_body[-1] = Turn(
                             "user",
                             f"Facts from the user:\n{bullets_f}\n\n"
-                            f"Based ONLY on the facts above, answer directly in one sentence: {orig_last_u}",
+                            f"Using ONLY the facts above, state the answer directly in one sentence starting with \"{lead_hint}\" (no preamble): {orig_last_u}",
                             paged_ep_body[-1].tool_calls,
                         )
+                        if hasattr(self.e, "sampler"):
+                            self.e.sampler.temperature = 0.0
                         ban_tools_this_turn = True
                         ban_grep_this_turn = True
                         pre_paged_grep = 1
@@ -2085,18 +2099,51 @@ class PiApp(S.App):
                 last_u_for_tr = next(((t.content or "").strip() for t in reversed(ep_turns) if t.role == "user"), "")
                 if (
                     raw_tr.startswith("Results for:")
-                    and ("Verified biographical facts" in raw_tr or "Verified historical dates" in raw_tr)
+                    and (
+                        "Verified biographical facts" in raw_tr
+                        or "Verified historical dates" in raw_tr
+                        or ("[Age as of " in raw_tr and "; Born " in raw_tr)
+                    )
                     and _re_cwd.search(r"\b(?:who\s+(?:is|was)|tell\s+me\s+about)\b", last_u_for_tr, _re_cwd.I)
                 ):
                     from soma_bptt.data.chatfmt import Turn as _TurnBio
+                    extra_bio_line = ""
+                    if "Verified biographical facts" not in raw_tr:
+                        m_br_bio = _re_cwd.search(r"\[(Age as of [^\]]+)\]", raw_tr)
+                        if m_br_bio:
+                            extra_bio_line = f"\nVerified biographical facts: {m_br_bio.group(1)}."
                     new = list(new[:-1]) + [
                         _TurnBio(
                             "tool",
-                            f"{raw_tr}\n(Complete verified summary above - answer EVERY part of \"{last_u_for_tr}\" concisely in 1-2 sentences using ONLY facts stated verbatim above; do not add unstated family/film details or call web_fetch.)",
+                            f"{raw_tr}{extra_bio_line}\n(Complete verified summary above - answer EVERY part of \"{last_u_for_tr}\" concisely in 1-2 sentences using ONLY facts stated verbatim above; do not add unstated family/film details or call web_fetch.)",
                         )
                     ]
                     raw_tr = new[-1].content
                     ban_tools_this_turn = True
+                elif (
+                    raw_tr.startswith("Results for:")
+                    and _re_cwd.search(
+                        r"\b(?:president|prime\s+minister|chancellor|monarch|king|queen|pope|mayor|governor|ceo|head\s+of\s+state)\b",
+                        last_u_for_tr,
+                        _re_cwd.I,
+                    )
+                ):
+                    m_inc_tr = _re_cwd.search(
+                        r"((?:The\s+)?(?:\d+(?:st|nd|rd|th)\s+and\s+)?current\s+(?:officeholder|president|prime\s+minister|chancellor|monarch|mayor|governor|ceo|holder)\s+(?:is|has\s+been)\s+[A-Z][^\n.;]{2,90}|Incumbent:\s*[A-Z][^\n;\]]{2,70})",
+                        raw_tr,
+                    )
+                    if m_inc_tr:
+                        from soma_bptt.data.chatfmt import Turn as _TurnInc
+                        tr_first_only = raw_tr.split("\n\n2. ", 1)[0].strip()
+                        new = list(new[:-1]) + [
+                            _TurnInc(
+                                "tool",
+                                f"{tr_first_only}\nVerified current officeholder: {m_inc_tr.group(1).strip()}.\n"
+                                f"(State directly in one concise sentence who holds the office right now based on the verified current officeholder above, without calling web_fetch.)",
+                            )
+                        ]
+                        raw_tr = new[-1].content
+                        ban_tools_this_turn = True
                 if _re_cwd.fullmatch(r"\d+", raw_tr) and self._char_count_python_cmd(last_u_for_tr, req_cwd=req_cwd):
                     from soma_bptt.data.chatfmt import Turn as _TurnF
                     new = list(new[:-1]) + [_TurnF("tool", f"Exact count in that word = {raw_tr}")]
