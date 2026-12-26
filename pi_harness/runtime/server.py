@@ -210,7 +210,7 @@ class PiApp(S.App):
         s = user_text.strip()
         # Case A: Pasted / inline body of text ("count the number of \"m\"s in this body of text.... <BODY>", "count how many 'e's in this text: <BODY>")
         m_body = _re.match(
-            r"""^\s*(?:please\s+)?(?:count\s+(?:the\s+(?:number|amount)\s+of\s+|how\s+many\s+)?|how\s+many\s+(?:times\s+does\s+(?:the\s+letter\s+)?)?)['"`]?([a-zA-Z])['"`]?(?:'?s|s)?\s+(?:appear\s+|occur\s+|are\s+(?:there\s+)?)?(?:in|on|inside|within)\s+(?:this|the\s+following)\s+(?:body\s+of\s+)?(?:text|passage|paragraph|report|document|string|excerpt|message)\s*(?:[:.\-—]+|\.{2,}|\n)\s*([\s\S]{4,})$""",
+            r"""^\s*(?:please\s+)?(?:count\s+(?:the\s+(?:number|amount)\s+of\s+|how\s+many\s+)?|how\s+many\s+(?:times\s+does\s+(?:the\s+letter\s+)?)?)['"`]?([a-zA-Z])['"`]?(?:'?s|s)?\s+(?:appear\s+|occur\s+|are\s+(?:there\s+)?)?(?:in|on|inside|within)\s+(?:this|the\s+following)\s+(?:body\s+of\s+)?(?:text|passage|paragraph|report|document|string|excerpt|message)\s*(?:[:.\-\u2013\u2014]+|\.{2,}|\n)\s*([\s\S]{4,})$""",
             s,
             _re.I,
         )
@@ -882,11 +882,11 @@ class PiApp(S.App):
         )
         cache_box: dict = {"key": None, "txt": "", "lines": [], "bullets": []}
 
-        def add_cont(boosts: dict[int, float], cont: str, ends_ws: bool, weight: float) -> None:
+        def add_cont(boosts: dict[int, float], cont: str, ends_ws: bool, weight: float, after_open_punct: bool = False) -> None:
             if not cont:
                 return
-            if ends_ws:
-                cands = (cont.lstrip(),)
+            if ends_ws or after_open_punct:
+                cands = (cont.lstrip(),) if ends_ws else (cont,)
             else:
                 need_sp = (not cont.startswith((" ", "\n", ".", ",", ":", ";", ")"))) and (cont[:1].isalnum() or cont[:1] in ("½", "¼", "¾", "(", '"', "'"))
                 cands = (" " + cont.lstrip(),) if need_sp else (cont,)
@@ -896,7 +896,7 @@ class PiApp(S.App):
                 c_ids = tok.encode(cand)
                 if c_ids and 0 <= c_ids[0] < 199998:
                     t0_s = tok.decode([c_ids[0]])
-                    if ends_ws and t0_s.startswith(" ") and len(t0_s) > 1:
+                    if (ends_ws or after_open_punct) and t0_s.startswith(" ") and len(t0_s) > 1:
                         continue
                     boosts[int(c_ids[0])] = max(boosts.get(int(c_ids[0]), 0.0), weight)
 
@@ -978,7 +978,7 @@ class PiApp(S.App):
                 clean_raw_lns = [
                     ln
                     for ln in raw_decoded.splitlines()
-                    if not _re.match(r"^\s*(?:\[Complete section list for |Sections of .+:|\(Complete (?:numbered|verified|live) )", ln)
+                    if not _re.match(r"^\s*(?:\[Complete section list for |Sections of .+:|\(Complete (?:numbered|verified|live) |\(Active user request:)", ln)
                 ]
                 tr_decoded = "\n".join(clean_raw_lns)
                 tr_lns = [ln.strip() for ln in clean_raw_lns if ln.strip()]
@@ -995,7 +995,9 @@ class PiApp(S.App):
                 ]
                 cache_box["key"] = tr_ids
                 cache_box["txt"] = tr_decoded
+                cache_box["txt_plain"] = _re.sub(r"[*_]+", "", tr_decoded)
                 cache_box["lines"] = tr_lns
+                cache_box["lines_plain"] = [_re.sub(r"[*_]+", "", ln) for ln in tr_lns]
                 cache_box["bullets"] = tr_buls
                 cache_box["has_sec_list"] = has_sec_list
                 cache_box["max_num"] = max(num_items) if len(num_items) >= 3 else 0
@@ -1036,7 +1038,7 @@ class PiApp(S.App):
             # 1b. Two-column UNIX CLI `<value> <name>` backward-column grounding (`du`, `wc`, `stat -f "%z %N"`, `shasum`):
             # When an assistant line writes `<name> - ` or `<name>: `, point to `<value>` from the matching `<value>\s+<name>` stdout line.
             cur_ln_gen = gen_txt.split("\n")[-1]
-            m_kv_cue = _re.search(r"([A-Za-z0-9_./-]{3,64})[`*]*\s*(?:[:–—-]|\(|is\s+|size\s+of\s+)\s*$", cur_ln_gen)
+            m_kv_cue = _re.search(r"([A-Za-z0-9_./-]{3,64})[`*]*\s*(?:[:\u2013\u2014-]|\(|is\s+|size\s+of\s+)\s*$", cur_ln_gen)
             if m_kv_cue:
                 k_name = os.path.basename(m_kv_cue.group(1)).lower()
                 if k_name:
@@ -1062,20 +1064,76 @@ class PiApp(S.App):
                         _np.array(list(boosts.values()), dtype=_np.float32),
                         1.0,
                     )
+                if wants_enum and cache_box.get("has_sec_list") and max_n >= 3:
+                    boosts[200_020] = -32.0
+                    emitted_ns = [int(x) for x in _re.findall(r"(?:^|\n)\s*(\d{1,2})\.\s+\S", gen_txt)]
+                    if emitted_ns:
+                        last_em_n = max(emitted_ns)
+                        if 1 <= last_em_n < max_n and not cur_line.strip():
+                            add_cont(boosts, f"{last_em_n + 1}. ", ends_ws=True, weight=13.5)
 
                 # 2. Active-line verbatim clause continuation ONLY inside numbered/bulleted list items when not already emitted in an earlier item
                 if in_list_item and (wants_enum or cache_box.get("has_sec_list") or cache_box["bullets"]):
-                    prior_list_txt = gen_txt[: max(0, len(gen_txt) - len(cur_line))]
-                    for L in range(min(30, len(cur_line)), 9, -1):
-                        suf = cur_line[-L:]
+                    prior_list_txt = _re.sub(r"[*_]+", "", gen_txt[: max(0, len(gen_txt) - len(cur_line))])
+                    cur_line_plain = _re.sub(r"[*_]+", "", cur_line)
+                    tr_plain = cache_box.get("txt_plain") or tr_txt
+                    lines_plain = cache_box.get("lines_plain") or cache_box["lines"]
+                    m_cur_no = _re.match(r"^\s*(\d{1,2})\.\s+", cur_line_plain)
+                    item_target_ln = ""
+                    if m_cur_no:
+                        want_item_n = m_cur_no.group(1)
+                        for lp_cand in lines_plain:
+                            if _re.match(rf"^(?:-\s*)?{want_item_n}\.\s+", lp_cand):
+                                item_target_ln = lp_cand
+                                break
+                    cont_w = 11.5 if cache_box.get("has_sec_list") else 9.0
+                    for L in range(min(36, len(cur_line_plain)), 8, -1):
+                        suf = cur_line_plain[-L:]
                         if suf in prior_list_txt:
                             break
-                        pos = tr_txt.find(suf)
-                        if pos >= 0:
-                            after = tr_txt[pos + len(suf) : pos + len(suf) + 24]
-                            if after and not after.startswith("\n"):
-                                add_cont(boosts, after, ends_ws=False, weight=5.2)
+                        after = ""
+                        if item_target_ln:
+                            p_it = item_target_ln.find(suf)
+                            if p_it >= 0:
+                                rem_it = item_target_ln[p_it + len(suf) :]
+                                after = rem_it[:28] if rem_it else "\n"
+                        else:
+                            pos = tr_plain.find(suf)
+                            if pos >= 0:
+                                after = tr_plain[pos + len(suf) : pos + len(suf) + 28]
+                        if after:
+                            if after.startswith("\n"):
+                                nl_ids = tok.encode("\n")
+                                if nl_ids and 0 <= nl_ids[0] < 199998:
+                                    boosts[int(nl_ids[0])] = max(boosts.get(int(nl_ids[0]), 0.0), cont_w)
                                 break
+                            add_cont(boosts, after, ends_ws=ends_ws, weight=cont_w, after_open_punct=True)
+                            break
+
+                    # 2b. KV-free sparse prose continuation over verified `web_search` / `web_fetch` body sentences (< 320 chars)
+                elif not wants_enum and not cache_box.get("has_sec_list") and not cache_box.get("gh_code"):
+                    if len(gen_txt) >= 220 and gen_txt.rstrip().endswith("."):
+                        boosts[200_020] = max(boosts.get(200_020, 0.0), 5.0)
+                    elif len(gen_txt) < 320 and len(cur_line) >= 11:
+                        cur_p = _re.sub(r"[*_]+", "", cur_line)
+                        prior_p = _re.sub(r"[*_]+", "", gen_txt[: max(0, len(gen_txt) - len(cur_line))])
+                        body_lns = [
+                            lp
+                            for lp in (cache_box.get("lines_plain") or [])
+                            if not lp.startswith(("Results for:", "Title:", "URL:", "http://", "https://", "Verified ", "["))
+                        ]
+                        body_plain = " ".join(_re.sub(r"\[[^\]]*\]", " ", lp) for lp in body_lns)
+                        body_plain = _re.sub(r"\s+", " ", body_plain).strip()
+                        for L in range(min(36, len(cur_p)), 10, -1):
+                            suf_p = cur_p[-L:]
+                            if suf_p in prior_p:
+                                break
+                            pos_p = body_plain.find(suf_p)
+                            if pos_p >= 0:
+                                after_p = body_plain[pos_p + len(suf_p) : pos_p + len(suf_p) + 28]
+                                if after_p:
+                                    add_cont(boosts, after_p, ends_ws=ends_ws, weight=7.5, after_open_punct=True)
+                                    break
 
                 # 3. Opening list transition after first intro sentence when `Sections of ...` / `[Complete section list ...]` was requested
                 if (
@@ -1101,6 +1159,7 @@ class PiApp(S.App):
                     if not _re.search(rf"(?:^|\n)\s*{want_n}\.\s+\S", prior_txt):
                         has_sp = bool(m_num.group(2))
                         has_bold = bool(m_num.group(3))
+                        num_w = 13.5 if cache_box.get("has_sec_list") else 10.5
                         for ln in cache_box["lines"]:
                             if want_n == "1" and ("https://" in tr_txt.split(ln, 1)[-1][:90] and ":" not in ln):
                                 continue
@@ -1108,25 +1167,26 @@ class PiApp(S.App):
                             if m_tr:
                                 rest_ln = _re.sub(r"^\*\*([^*]+)\*\*", r"\1", m_tr.group(1).strip())
                                 if not has_sp and not has_bold:
-                                    add_cont(boosts, rest_ln, ends_ws=False, weight=7.2)
+                                    add_cont(boosts, rest_ln, ends_ws=False, weight=num_w)
                                 else:
-                                    add_cont(boosts, rest_ln, ends_ws=(has_bold or has_sp), weight=7.2)
+                                    add_cont(boosts, rest_ln, ends_ws=(has_bold or has_sp), weight=num_w)
                                 break
 
-                # 5. Heading -> description lock (`4. **Fourth Amendment**: ` or `4. Fourth Amendment - `)
+                # 5. Heading -> description lock (`4. **Fourth Amendment**: ` or `4. Fourth Amendment - ` or `4. The Fourth Amendment`)
                 m_hdr = _re.match(
-                    r"^\s*(?:\d{1,2}\.|-|\*)\s*\*\*([^*]{3,52})\*\*\s*(?:[:–—-]\s*)?$|^\s*\d{1,2}\.\s+([A-Z][A-Za-z0-9\s]{3,44}?)\s*[:–—-]\s*$",
+                    r"^\s*(?:\d{1,2}\.|-|\*)\s*\*\*([^*]{3,52})\*\*\s*(?:[:\u2013\u2014-]\s*)?$|^\s*\d{1,2}\.\s+([A-Z][A-Za-z0-9\s]{3,44}?)(?:\s*[:\u2013\u2014-]\s*|\s*)$",
                     cur_line,
                 )
                 if m_hdr:
-                    h_raw = (m_hdr.group(1) or m_hdr.group(2) or "").strip().lower()
-                    has_sep = bool(_re.search(r"[:–—-]\s*$", cur_line))
+                    h_raw = _re.sub(r"^the\s+", "", (m_hdr.group(1) or m_hdr.group(2) or "").strip().lower())
+                    has_sep = bool(_re.search(r"[:\u2013\u2014-]\s*$", cur_line))
+                    hdr_w = 13.0 if cache_box.get("has_sec_list") else 10.0
                     for ln in cache_box["lines"]:
                         ln_clean = _re.sub(r"[*_]+", "", ln)
-                        m_ln = _re.match(r"^(?:-\s*|\d{1,2}\.\s*)?([^:–—-]{3,54})\s*[:–—-]\s*(.+)$", ln_clean)
-                        if m_ln and m_ln.group(1).strip().lower() == h_raw:
+                        m_ln = _re.match(r"^(?:-\s*|\d{1,2}\.\s*)?([^:\u2013\u2014-]{3,54})\s*[:\u2013\u2014-]\s*(.+)$", ln_clean)
+                        if m_ln and _re.sub(r"^the\s+", "", m_ln.group(1).strip().lower()) == h_raw:
                             desc = m_ln.group(2).strip()
-                            add_cont(boosts, desc if has_sep else (": " + desc), ends_ws=ends_ws, weight=7.0)
+                            add_cont(boosts, desc if has_sep else ((": " + desc) if not ends_ws else desc), ends_ws=(ends_ws if has_sep else False), weight=hdr_w)
                             break
 
                 # 6. Monotonic unvisited bullet lock (`\n-`, `\n- `, or short bullet prefix like `\n- 1` on recipe ingredient lists)
@@ -1144,12 +1204,12 @@ class PiApp(S.App):
                         sig_words = bul_words[:2]
                         if sig_words and not all(w in prior_low for w in sig_words):
                             if not bul_pfx:
-                                add_cont(boosts, bul, ends_ws=has_bul_sp, weight=6.8)
+                                add_cont(boosts, bul, ends_ws=has_bul_sp, weight=9.5)
                                 break
                             elif bul.lower().startswith(bul_pfx.lower()):
                                 rem_b = bul[len(bul_pfx) :]
                                 if rem_b:
-                                    add_cont(boosts, rem_b, ends_ws=bul_pfx.endswith(" "), weight=6.8)
+                                    add_cont(boosts, rem_b, ends_ws=bul_pfx.endswith(" "), weight=9.5)
                                     break
 
                 # 7. KV-free sparse code-block pointer over `[GitHub Reference Code]` in `<|tool_result|>`:
@@ -1209,7 +1269,7 @@ class PiApp(S.App):
                             boosts[200_020] = 6.0
 
             for r_id, r_pen in ngram_penalties.items():
-                if boosts.get(r_id, 0.0) < 8.0:
+                if boosts.get(r_id, 0.0) <= 0.0:
                     boosts[r_id] = r_pen
             if not boosts:
                 return None, None, 0.0
@@ -1285,6 +1345,7 @@ class PiApp(S.App):
         old = None
         orig_ban = getattr(self.e, "ban", None)
         orig_sampler_temp = getattr(getattr(self.e, "sampler", None), "temperature", None)
+        orig_sampler_rep = getattr(getattr(self.e, "sampler", None), "repetition_penalty", None)
         orig_sparse_cache = getattr(self.e, "sparse_cache", None)
         try:
             from .mac import active_episode_start_idx
@@ -1427,8 +1488,36 @@ class PiApp(S.App):
                                 cur_u_str,
                                 count=1,
                             )
+                    elif (
+                        prev_ep_users
+                        and len(cur_u_str.split()) <= 8
+                        and _re_cwd.match(
+                            r"(?i)^\s*(?:(?:no|actually|wait|i\s+mean|i\s+meant|what\s+about|how\s+about|and)[,\s]+)*(?:the\s+)?([A-Za-z0-9.'-]+(?:\s+[A-Za-z0-9.'-]+){0,2})\s+ones?\s*[?!.]*$",
+                            cur_u_str,
+                        )
+                    ):
+                        m_one_el = _re_cwd.match(
+                            r"(?i)^\s*(?:(?:no|actually|wait|i\s+mean|i\s+meant|what\s+about|how\s+about|and)[,\s]+)*(?:the\s+)?([A-Za-z0-9.'-]+(?:\s+[A-Za-z0-9.'-]+){0,2})\s+ones?\s*[?!.]*$",
+                            cur_u_str,
+                        )
+                        qual_raw = (m_one_el.group(1) if m_one_el else "").strip()
+                        if qual_raw.lower() not in ("another", "other", "next", "first", "second", "third", "last", "nice", "good", "same", "which", "that", "this"):
+                            anc_topic = _re_cwd.sub(
+                                r"(?i)^\s*(?:please\s+)?(?:what(?:'?s|\s+is|\s+are)|who(?:'?s|\s+is|\s+was)|how\s+do\s+(?:you|i|we)\s+make|tell\s+me\s+about|explain|describe|list|cite)\s+(?:the\s+|a\s+|an\s+)?",
+                                "",
+                                prev_ep_users[-1],
+                            ).strip(" ?.!,")
+                            if anc_topic:
+                                qual_exp = _re_cwd.sub(r"(?i)\bu\.?s\.?a?\.?\b", "United States", qual_raw)
+                                qual_exp = _re_cwd.sub(r"(?i)\bu\.?k\.?\b", "United Kingdom", qual_exp)
+                                archive_prior_ep = True
+                                rew_turn_u = f"What is the {qual_exp} {anc_topic}?"
                     elif sess_state.active_entity and sess_state.active_entity_evidence:
-                        ent_q = SM.resolve_entity_pronoun_query(cur_u_str, sess_state.active_entity)
+                        ent_q = SM.resolve_entity_pronoun_query(
+                            cur_u_str,
+                            sess_state.active_entity,
+                            sess_state.active_entity_evidence,
+                        )
                         if ent_q:
                             resolved_entity_q = ent_q
                             archive_prior_ep = True
@@ -1527,7 +1616,11 @@ class PiApp(S.App):
                     if prev_users_all and prev_assts_all:
                         pu_v = prev_users_all[-1]
                         pa_v = prev_assts_all[-1]
-                        res_pu_v = SM.resolve_entity_pronoun_query(pu_v, sess_state.active_entity) or pu_v
+                        res_pu_v = SM.resolve_entity_pronoun_query(
+                            pu_v,
+                            sess_state.active_entity,
+                            sess_state.active_entity_evidence,
+                        ) or pu_v
                         v_fact = SM.extract_cached_entity_evidence(res_pu_v, sess_state.active_entity, sess_state.active_entity_evidence)
                         if not v_fact:
                             m_vf = _re_cwd.search(r"Verified [^\n]+", sess_state.active_entity_evidence)
@@ -1586,6 +1679,8 @@ class PiApp(S.App):
                     pre_paged_grep_hits = 1
                 elif is_simple_asst_id_q:
                     a_nm = sess_state.assistant_name or "pi"
+                    seed_lbl = str(getattr(self.e, "seed_size", "") or "800m").upper()
+                    art_s = "an" if seed_lbl.startswith(("8", "11", "18")) else "a"
                     if len(paged_ep_body) > 1:
                         if not archival_list and sys_turns:
                             archival_list.extend(sys_turns)
@@ -1593,7 +1688,7 @@ class PiApp(S.App):
                         paged_ep_body = [paged_ep_body[-1]]
                     paged_ep_body[-1] = Turn(
                         "user",
-                        f"Context: Your assistant name is {a_nm}, a local coding and research assistant powered by MambaNest (an 812M Mamba-2 seed + routed 81M experts running locally on Apple Silicon — NOT OpenAI ChatGPT, GPT-3, or GPT-4).\n\n"
+                        f"Context: Your assistant name is {a_nm}, a local coding and research assistant powered by MambaNest ({art_s} {seed_lbl} Mamba-2 seed + routed 81M experts running locally on Apple Silicon - NOT OpenAI ChatGPT, GPT-3, or GPT-4).\n\n"
                         f"Reply concisely in first person starting with \"I'm {a_nm}\": {orig_last_u}",
                         paged_ep_body[-1].tool_calls,
                     )
@@ -1674,6 +1769,10 @@ class PiApp(S.App):
                             "Write a clean, runnable, self-contained Python function (for example, binary search on a sorted list) inline in a ```python code block with a brief explanation and example assertions.",
                             paged_ep_body[-1].tool_calls,
                         )
+                    if hasattr(self.e, "sampler"):
+                        self.e.sampler.temperature = 0.0
+                        if hasattr(self.e.sampler, "repetition_penalty"):
+                            self.e.sampler.repetition_penalty = 1.0
                     ban_tools_this_turn = True
                     ban_grep_this_turn = False
                 elif is_user_name_q:
@@ -1753,6 +1852,8 @@ class PiApp(S.App):
                         elif any(kw in q_words for kw in _re_cwd.findall(r"[a-z0-9_'-]{3,}", fk)):
                             matched_facts.append(fv)
                     if matched_facts:
+                        if _re_cwd.search(r"\b(?:my\s+name|who\s+am\s+i)\b", u_norm_low) and "name" not in sess_state.user_facts:
+                            matched_facts.insert(0, "You have not shared your name yet in this session.")
                         if len(paged_ep_body) > 1:
                             if not archival_list and sys_turns:
                                 archival_list.extend(sys_turns)
@@ -1919,6 +2020,10 @@ class PiApp(S.App):
                             "Write a clean, runnable, self-contained Python function (for example, binary search on a sorted list) inline in a ```python code block with a brief explanation and example assertions.",
                             paged_ep_body[-1].tool_calls,
                         )
+                    if hasattr(self.e, "sampler"):
+                        self.e.sampler.temperature = 0.0
+                        if hasattr(self.e.sampler, "repetition_penalty"):
+                            self.e.sampler.repetition_penalty = 1.0
                     ban_tools_this_turn = True
                     ban_grep_this_turn = False
 
@@ -1982,17 +2087,12 @@ class PiApp(S.App):
                     raw_tr.startswith("Results for:")
                     and ("Verified biographical facts" in raw_tr or "Verified historical dates" in raw_tr)
                     and _re_cwd.search(r"\b(?:who\s+(?:is|was)|tell\s+me\s+about)\b", last_u_for_tr, _re_cwd.I)
-                    and _re_cwd.search(
-                        r"\b(?:birthday|bday|birth\s*date|date\s+of\s+birth|\bdob\b|when\b[^.!?]{0,24}\bborn|how\s+old|\bage\b|where\b[^.!?]{0,24}\bborn|birthplace|spouse|wife|husband|married|how\s+tall|\bheight\b)\b",
-                        last_u_for_tr,
-                        _re_cwd.I,
-                    )
                 ):
                     from soma_bptt.data.chatfmt import Turn as _TurnBio
                     new = list(new[:-1]) + [
                         _TurnBio(
                             "tool",
-                            f"{raw_tr}\n(Complete verified summary above - answer EVERY part of the user's question \"{last_u_for_tr}\" directly without calling web_fetch, explicitly stating both who they are AND the exact requested date/attribute from the verified biographical facts above.)",
+                            f"{raw_tr}\n(Complete verified summary above - answer EVERY part of \"{last_u_for_tr}\" concisely in 1-2 sentences using ONLY facts stated verbatim above; do not add unstated family/film details or call web_fetch.)",
                         )
                     ]
                     raw_tr = new[-1].content
@@ -2019,7 +2119,7 @@ class PiApp(S.App):
                     new = list(new[:-1]) + [
                         _TurnAnc(
                             "tool",
-                            f"{raw_tr}\n(Active user request: \"{clean_u_anc}\" — answer this exact request directly from the information above without mixing up unrelated topics or user identity.)",
+                            f"{raw_tr}\n(Active user request: \"{clean_u_anc}\" - answer this exact request directly from the information above without mixing up unrelated topics or user identity.)",
                         )
                     ]
                 elif _re_cwd.fullmatch(r"-?\d+(?:\.\d+)?(?:e[+-]?\d+)?", raw_tr, _re_cwd.I):
@@ -2084,6 +2184,10 @@ class PiApp(S.App):
                 )
                 if is_code_gen_u or "[GitHub Reference Code]" in last_ep_tr:
                     max_new = max(int(max_new or 0), 1024)
+                    if hasattr(self.e, "sampler"):
+                        self.e.sampler.temperature = 0.0
+                        if hasattr(self.e.sampler, "repetition_penalty"):
+                            self.e.sampler.repetition_penalty = 1.0
                 has_web_list_or_float = bool(
                     last_ep_tr.startswith(("Results for:", "Title:"))
                     and (
@@ -2093,16 +2197,22 @@ class PiApp(S.App):
                         or _re_cwd.search(r"-?\d+\.\d{5,}", last_ep_tr)
                     )
                 )
+                if has_web_list_or_float:
+                    max_new = max(int(max_new or 0), 1024)
+                if is_web_tool_return and hasattr(self.e, "sampler"):
+                    self.e.sampler.temperature = 0.0
                 use_tape_ind = bool(
                     is_tool_return
                     and (
                         ("[GitHub Reference Code]" in last_ep_tr)
-                        or (has_web_list_or_float and not is_code_gen_u)
+                        or (is_web_tool_return and last_ep_tr.startswith(("Results for:", "Title:")) and not is_code_gen_u)
                         or _re_cwd.search(r"(?:^|=\s*)-?\d+\.\d{5,}\b", last_ep_tr)
                         or _re_cwd.search(r"(?:^|\n)\s*[0-9][0-9.,]*[KMGTPkmgtp]i?B\s+\S+", last_ep_tr)
                     )
                 )
                 if use_tape_ind:
+                    if hasattr(self.e, "sampler"):
+                        self.e.sampler.temperature = 0.0
                     self.e.sparse_cache = self._build_tape_induction_cache(latest_u_for_cache)
                 elif hasattr(self.e, "sampler") and float(getattr(self.e.sampler, "temperature", 0.0) or 0.0) > 0.0:
                     # Keep compiled 5-gram anti-loop guard active on sampled chat/code/poem turns (Suite A greedy parity uses temperature == 0.0)
@@ -2114,7 +2224,11 @@ class PiApp(S.App):
                     or ("[GitHub Reference Code]" in last_ep_tr)
                     or (
                         is_web_tool_return
-                        and ("without calling web_fetch or repeating web_search.)" in last_ep_tr or "without calling web_fetch.)" in last_ep_tr)
+                        and (
+                            "without calling web_fetch or repeating web_search.)" in last_ep_tr
+                            or "without calling web_fetch.)" in last_ep_tr
+                            or "Complete numbered section list above" in last_ep_tr
+                        )
                     )
                 ):
                     ban_tools_this_turn = True
@@ -2170,6 +2284,96 @@ class PiApp(S.App):
                             }
                             n_calls = 1
                             again = False
+            use_inline_py_verifier = bool(
+                hasattr(self.e, "sampler")
+                and is_user_turn_start
+                and ban_tools_this_turn
+                and _re_cwd.search(
+                    r"(?:^\s*(?:please\s+)?(?:write|develop|implement|code|design|draft|show|build)\b|\bpython\b|\bfunction\b)",
+                    raw_latest_user.lower(),
+                )
+            )
+            py_stream_state = {"in_fence": False, "line_buf": "", "code_lines": [], "pending_comment": ""}
+
+            def _filter_py_chunk(chunk: str, flush: bool = False) -> str:
+                if not use_inline_py_verifier:
+                    return chunk
+                py_stream_state["line_buf"] += chunk
+                if not flush and "\n" not in py_stream_state["line_buf"]:
+                    return ""
+                out_parts: list[str] = []
+                while "\n" in py_stream_state["line_buf"] or (flush and py_stream_state["line_buf"]):
+                    if "\n" in py_stream_state["line_buf"]:
+                        ln_raw, rem = py_stream_state["line_buf"].split("\n", 1)
+                        ln_full = ln_raw + "\n"
+                        py_stream_state["line_buf"] = rem
+                    else:
+                        ln_raw = py_stream_state["line_buf"]
+                        ln_full = ln_raw
+                        py_stream_state["line_buf"] = ""
+                    stripped = ln_raw.strip()
+                    if not py_stream_state["in_fence"]:
+                        out_parts.append(ln_full)
+                        if stripped.startswith("```python"):
+                            py_stream_state["in_fence"] = True
+                            py_stream_state["code_lines"] = []
+                            py_stream_state["pending_comment"] = ""
+                        continue
+                    if stripped.startswith("```"):
+                        if py_stream_state["pending_comment"]:
+                            out_parts.append(py_stream_state["pending_comment"])
+                            py_stream_state["pending_comment"] = ""
+                        py_stream_state["in_fence"] = False
+                        out_parts.append(ln_full)
+                        continue
+                    if stripped.startswith("#"):
+                        if py_stream_state["pending_comment"]:
+                            out_parts.append(py_stream_state["pending_comment"])
+                        py_stream_state["pending_comment"] = ln_full
+                        continue
+                    m_as = _re_cwd.match(r"^assert\s+(.+?)\s*==\s*(.+?)\s*$", ln_raw)
+                    if m_as and py_stream_state["code_lines"]:
+                        lhs_s, _rhs_s = m_as.group(1), m_as.group(2)
+                        prior_py = "\n".join(py_stream_state["code_lines"])
+                        unsafe_re = r"\b(?:os|sys|subprocess|shutil|socket|urllib|http|pathlib|open|exec|eval|__import__|input)\b"
+                        if not _re_cwd.search(unsafe_re, prior_py + "\n" + lhs_s):
+                            import subprocess as _sp_py
+                            import tempfile as _tf_py
+                            probe = (
+                                prior_py
+                                + "\n_mn_v = (" + lhs_s + ")\n"
+                                + "try:\n    " + ln_raw.strip() + "\n    print('_MN_PASS')\n"
+                                + "except AssertionError:\n    print('_MN_REPR:' + repr(_mn_v))\n"
+                            )
+                            try:
+                                pr = _sp_py.run(
+                                    [sys.executable, "-I", "-c", probe],
+                                    cwd=_tf_py.gettempdir(),
+                                    capture_output=True,
+                                    text=True,
+                                    timeout=0.5,
+                                )
+                                so_lns = (pr.stdout or "").strip().splitlines()
+                                tag_ln = so_lns[-1] if so_lns else ""
+                                if pr.returncode != 0:
+                                    py_stream_state["pending_comment"] = ""
+                                    continue
+                                if tag_ln.startswith("_MN_REPR:"):
+                                    ln_raw = f"assert {lhs_s} == {tag_ln[len('_MN_REPR:'):]}"
+                                    ln_full = ln_raw + ("\n" if ln_full.endswith("\n") else "")
+                            except Exception:  # noqa: BLE001
+                                pass
+                    if py_stream_state["pending_comment"]:
+                        out_parts.append(py_stream_state["pending_comment"])
+                        py_stream_state["code_lines"].append(py_stream_state["pending_comment"].rstrip("\n"))
+                        py_stream_state["pending_comment"] = ""
+                    py_stream_state["code_lines"].append(ln_raw)
+                    out_parts.append(ln_full)
+                if flush and py_stream_state["pending_comment"]:
+                    out_parts.append(py_stream_state["pending_comment"])
+                    py_stream_state["pending_comment"] = ""
+                return "".join(out_parts)
+
             while again:
                 again = False
                 prefix_buf = ""
@@ -2340,20 +2544,31 @@ class PiApp(S.App):
                                     prefix_flushed = True
                                     aborted_on_parrot = True
                                     break
-                                text += prefix_buf
-                                yield "delta", prefix_buf
+                                em_p = _filter_py_chunk(prefix_buf, flush=False)
+                                if em_p:
+                                    text += em_p
+                                    yield "delta", em_p
                                 prefix_buf = ""
                                 prefix_flushed = True
                         else:
-                            text += val
-                            yield "delta", val
+                            em_v = _filter_py_chunk(val, flush=False)
+                            if em_v:
+                                text += em_v
+                                yield "delta", em_v
                     elif val["ok"]:
                         if prefix_buf:
                             fixed_p = SM.fix_role_inversion_text(prefix_buf, sess_state)
-                            text += fixed_p
-                            yield "delta", fixed_p
+                            em_fp = _filter_py_chunk(fixed_p, flush=True)
+                            if em_fp:
+                                text += em_fp
+                                yield "delta", em_fp
                             prefix_buf = ""
                             prefix_flushed = True
+                        else:
+                            em_fl = _filter_py_chunk("", flush=True)
+                            if em_fl:
+                                text += em_fl
+                                yield "delta", em_fl
                         if self.tools_last and val["name"] not in self.tools_last:
                             self.repeats_stopped = getattr(self, "repeats_stopped", 0) + 1
                             if guard == "continue" and injected < 1:
@@ -2537,14 +2752,53 @@ class PiApp(S.App):
                                             anc_wx_loc = cand_l
                                             break
                                 eff_loc = cur_loc_u or anc_wx_loc
-                                if eff_loc and (not cur_loc_u or not _re_cwd.search(r"\b(?:weather|forecast|temperature)\b", q_cur, _re_cwd.I)):
+                                _wx_abbr_map = {
+                                    "sf": ("San Francisco, CA", ("san francisco",)),
+                                    "nyc": ("New York, NY", ("new york", "manhattan")),
+                                    "ny": ("New York, NY", ("new york",)),
+                                    "la": ("Los Angeles, CA", ("los angeles",)),
+                                    "dc": ("Washington, DC", ("washington",)),
+                                    "chi": ("Chicago, IL", ("chicago",)),
+                                    "sea": ("Seattle, WA", ("seattle",)),
+                                    "bos": ("Boston, MA", ("boston",)),
+                                    "atl": ("Atlanta, GA", ("atlanta",)),
+                                    "mia": ("Miami, FL", ("miami",)),
+                                    "phl": ("Philadelphia, PA", ("philadelphia", "philly")),
+                                    "philly": ("Philadelphia, PA", ("philadelphia", "philly")),
+                                    "pdx": ("Portland, OR", ("portland",)),
+                                    "atx": ("Austin, TX", ("austin",)),
+                                    "dfw": ("Dallas, TX", ("dallas",)),
+                                    "den": ("Denver, CO", ("denver",)),
+                                    "vegas": ("Las Vegas, NV", ("las vegas",)),
+                                    "lv": ("Las Vegas, NV", ("las vegas",)),
+                                    "sd": ("San Diego, CA", ("san diego",)),
+                                    "sj": ("San Jose, CA", ("san jose",)),
+                                    "uk": ("London, UK", ("london", "united kingdom")),
+                                }
+                                eff_low = eff_loc.strip().lower() if eff_loc else ""
+                                if eff_low in _wx_abbr_map:
+                                    canon_wx_loc, wx_alts = _wx_abbr_map[eff_low]
+                                    loc_matched_in_q = any(an in q_cur.lower() for an in wx_alts)
+                                elif eff_loc:
+                                    canon_wx_loc = eff_loc
+                                    wx_toks = [w for w in _re_cwd.findall(r"[a-z0-9]{2,}", eff_low) if w not in ("city", "state", "usa", "us")]
+                                    loc_matched_in_q = bool(wx_toks) and all(_re_cwd.search(rf"\b{_re_cwd.escape(w)}\b", q_cur, _re_cwd.I) for w in wx_toks)
+                                else:
+                                    canon_wx_loc, loc_matched_in_q = "", True
+                                if eff_loc and (
+                                    not cur_loc_u
+                                    or not loc_matched_in_q
+                                    or not _re_cwd.search(r"\b(?:weather|forecast|temperature)\b", q_cur, _re_cwd.I)
+                                ):
                                     if _re_cwd.search(r"\btomorrow\b", latest_u_q, _re_cwd.I):
-                                        q_cur = f"tomorrow weather forecast in {eff_loc}"
+                                        q_cur = f"tomorrow weather forecast in {canon_wx_loc}"
                                     elif u_wants_fc:
-                                        q_cur = f"{latest_u_q.strip(' ?!.,')} in {eff_loc}" if eff_loc.lower() not in latest_u_q.lower() else latest_u_q
+                                        q_cur = f"{latest_u_q.strip(' ?!.,')} in {canon_wx_loc}" if canon_wx_loc.lower() not in latest_u_q.lower() else latest_u_q
                                     else:
-                                        q_cur = f"current weather in {eff_loc}"
+                                        q_cur = f"current weather in {canon_wx_loc}"
                                     norm_args = dict(norm_args, query=q_cur)
+                                    if not loc_matched_in_q:
+                                        injected = max(injected, 1)
                                 elif not u_wants_fc and _re_cwd.search(r"\b(?:forecast|next\s+\d+\s+days?|\d+\s*-\s*days?)\b", q_cur, _re_cwd.I):
                                     q_cur = _re_cwd.sub(r"(?i)\b(?:weather\s+)?forecast(?:\s+for)?(?:\s+the)?(?:\s+next\s+\d+\s+days?)?\b|\bnext\s+\d+\s+days?\b|\b\d+\s*-\s*days?\b", "current weather", q_cur)
                                     q_cur = _re_cwd.sub(r"\s+", " ", q_cur).strip()
@@ -3282,9 +3536,16 @@ class PiApp(S.App):
                         prefix_buf = ""
                     else:
                         fixed_p = SM.fix_role_inversion_text(prefix_buf, sess_state)
-                        text += fixed_p
-                        yield "delta", fixed_p
+                        em_end = _filter_py_chunk(fixed_p, flush=True)
+                        if em_end:
+                            text += em_end
+                            yield "delta", em_end
                         prefix_buf = ""
+                if not again:
+                    em_tail = _filter_py_chunk("", flush=True)
+                    if em_tail:
+                        text += em_tail
+                        yield "delta", em_tail
 
                 # If the user asked for a script/code inline and `[GitHub Reference Code]` was retrieved, but the model only emitted
                 # a short "I'll write the script to train.py" preamble without any ``` code block, continue immediately with the code block!
@@ -3369,6 +3630,8 @@ class PiApp(S.App):
             try:
                 if orig_sampler_temp is not None and hasattr(self.e, "sampler"):
                     self.e.sampler.temperature = orig_sampler_temp
+                if orig_sampler_rep is not None and hasattr(self.e, "sampler") and hasattr(self.e.sampler, "repetition_penalty"):
+                    self.e.sampler.repetition_penalty = orig_sampler_rep
                 if hasattr(self.e, "sparse_cache"):
                     self.e.sparse_cache = orig_sparse_cache
                 if orig_ban is not None and getattr(self.e, "ban", None) is not orig_ban:

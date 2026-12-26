@@ -42,6 +42,9 @@ NON_NAME_WORDS = frozenset({
     "sorry", "kidding", "joking", "serious", "right", "wrong", "correct",
     "pi", "mambanest", "assistant", "ai", "bot", "model", "agent", "user", "human",
     "years", "year", "months", "days", "male", "female", "student", "professor", "engineer", "developer", "doctor",
+    "awake", "asleep", "alone", "broke", "rich", "poor", "tall", "short", "single", "married",
+    "american", "french", "british", "canadian", "german", "indian", "chinese", "japanese", "korean", "spanish", "italian", "mexican", "australian",
+    "founder", "ceo", "cto", "researcher", "scientist", "physicist", "mathematician", "analyst", "manager", "director", "intern", "author", "writer", "designer", "artist", "teacher", "lawyer", "nurse",
 })
 
 _CODE_OR_CMD_RE = re.compile(
@@ -168,14 +171,16 @@ def extract_user_name_from_utterance(txt: str) -> tuple[Optional[str], bool]:
         if w1.lower() not in NON_NAME_WORDS:
             return _format_name(w1, w2), True
 
-    # Pattern 2b: "I'm Francois, and I ..." (clause-initial with capitalized name)
+    # Pattern 2b: "I'm Francois, and I ..." / "i am francois and my server port is 54321"
     m2b = re.match(
-        r"(?i)^\s*(?:(?:hi|hey|hello|yo|no|actually)[,!.\s]+)*(?:i\s+am|i'm|i’m)\s+"
-        r"([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'-]{1,24})\s*[,;.]\s+",
+        r"(?i)^\s*(?:(?:hi|hey|hello|yo|sup|no|nope|nah|actually|wait|ok|okay)[,!.\s]+)*(?:i\s+am|i'm|i’m)\s+"
+        r"([A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ'-]{1,24})"
+        r"(?:\s+([A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'-]{1,24}))?"
+        r"(?:\s*[,;.]\s+|\s+(?:and|but|also|btw|by\s+the\s+way)\s+)",
         norm,
     )
     if m2b and m2b.group(1).lower() not in NON_NAME_WORDS:
-        return _format_name(m2b.group(1)), False
+        return _format_name(m2b.group(1), m2b.group(2) or ""), False
 
     return None, False
 
@@ -326,21 +331,31 @@ def extract_session_state(turns: Sequence) -> SessionState:
 
 def is_pure_personal_fact_declaration(txt: str) -> bool:
     """Return True when the user turn is a pure declarative personal fact statement (e.g. 'my bicycle is bronze',
-    'actually my bicycle is lime', 'i live in Austin') with no question or tool request, so tools should be banned."""
+    'i am francois and my server port is 54321', 'i live in Austin') with no question or tool request, so tools should be banned."""
     s = (txt or "").strip()
     if not s or len(s) > 240 or "?" in s or "\n" in s or _CODE_OR_CMD_RE.search(s):
         return False
     norm = normalize_casual_user_text(s)
     if re.search(r"(?i)\b(?:search|look\s+up|google|find|compute|calculate|run|write|create|edit|read|list|show|explain|tell\s+me)\b", norm):
         return False
-    cl = re.sub(r"(?i)^\s*(?:(?:actually|no|wait|hey|hi|btw|also|and|please\s+remember(?:\s+that)?|remember(?:\s+that)?)[,:\s]+)+", "", norm).strip()
-    return bool(
-        re.match(
-            r"(?i)^(?:(?:my|our)\s+[a-z][a-z0-9_'-]*(?:\s+[a-z][a-z0-9_'-]*){0,4}\s+(?:is|are|was)\s+[^\n.!?]{1,80}|"
-            r"(?:i\s+live\s+in|i'm\s+from|i\s+am\s+from|i\s+work\s+(?:at|for)|i\s+study\s+at)\s+[^\n.!?]{1,60})\s*[.!]*$",
-            cl,
-        )
+    clauses = [c.strip(" .!,;") for c in re.split(r"(?:\s*[,;.]\s*(?:and\s+)?|\s+\band\b\s+)", norm) if c.strip(" .!,;")]
+    if not clauses:
+        return False
+    fact_pat = re.compile(
+        r"(?i)^(?:(?:my|our)\s+[a-z][a-z0-9_'-]*(?:\s+[a-z][a-z0-9_'-]*){0,4}\s+(?:is|are|was)\s+[^\n.!?]{1,80}|"
+        r"(?:i\s+live\s+in|i'm\s+from|i\s+am\s+from|i'm\s+based\s+in|i\s+work\s+(?:at|for)|i\s+study\s+at)\s+[^\n.!?]{1,60})$"
     )
+    for raw_cl in clauses:
+        cl = re.sub(r"(?i)^\s*(?:(?:actually|no|wait|hey|hi|hello|btw|also|and|please\s+remember(?:\s+that)?|remember(?:\s+that)?)[,:\s]+)+", "", raw_cl).strip()
+        if not cl:
+            continue
+        if fact_pat.match(cl):
+            continue
+        nm_cl, _ = extract_user_name_from_utterance(cl)
+        if nm_cl:
+            continue
+        return False
+    return True
 
 
 def sanitize_turns_and_augment_system(turns: Sequence, state: SessionState) -> list:
@@ -383,7 +398,7 @@ _LOCAL_ACTION_WORDS_RE = re.compile(
 _PRONOUN_3P_RE = re.compile(r"(?i)\b(?:he|him|his|she|her|hers|it|its|they|them|their|there)\b")
 
 
-def resolve_entity_pronoun_query(user_txt: str, active_entity: str) -> Optional[str]:
+def resolve_entity_pronoun_query(user_txt: str, active_entity: str, active_entity_evidence: str = "") -> Optional[str]:
     """If `user_txt` is a short third-person pronoun or elliptical attribute follow-up referring to `active_entity`,
     return an explicit standalone question naming `active_entity`; else return `None`."""
     if not active_entity:
@@ -394,6 +409,31 @@ def resolve_entity_pronoun_query(user_txt: str, active_entity: str) -> Optional[
         return None
     if _LOCAL_ACTION_WORDS_RE.search(s):
         return None
+    # Reject multi-clause utterances whose opening clause introduces a new pronoun-free subject
+    # (e.g. "who is sydney sweeney? where was she born?", "tell me about paris. what is its population?")
+    clauses = [c.strip() for c in re.split(r"[?!.;]+", s) if c.strip()]
+    if len(clauses) >= 2 and not _PRONOUN_3P_RE.search(clauses[0]):
+        return None
+    # Reject single- or multi-clause queries that explicitly introduce a new non-pronoun, non-attribute entity
+    # (e.g. "who is sydney sweeney and where was she born?", "tell me about Ada Lovelace and her work")
+    if re.search(
+        r"(?i)(?:^|[?!.;]\s*)(?:please\s+)?(?:who\s+(?:is|was|are|were)|what\s+(?:is|was|are|were)|tell\s+me\s+about|look\s+up|search\s+for)\s+"
+        r"(?!he\b|him\b|his\b|she\b|her\b|hers\b|it\b|its\b|they\b|them\b|their\b|there\b|"
+        r"(?:the|a|an)\s+(?:birthday|birth\s*date|date\s+of\s+birth|age|birthplace|hometown|height|weight|spouse|wife|husband|partner|"
+        r"children|kids|parents|mother|father|education|college|university|alma\s+mater|net\s+worth|salary|awards?|movies?|films?|shows?|series|roles?|"
+        r"capital|population|currency|president|prime\s+minister|ceo|founder|headquarters|stock\s+price|share\s+price|market\s+cap|ticker|"
+        r"weather|forecast|temperature|author|director|plot|summary|meaning|history)\b)[A-Za-z]",
+        s,
+    ):
+        return None
+    # Reject pronoun gender mismatches against unambiguous biography evidence (never map 'she/her' to a male bio or 'he/him/his' to a female bio)
+    if active_entity_evidence:
+        ev_has_he = bool(re.search(r"\b[Hh]e\s+(?:is|was|has|had|served|graduated|became|starred|received|won)\b", active_entity_evidence))
+        ev_has_she = bool(re.search(r"\b[Ss]he\s+(?:is|was|has|had|served|graduated|became|starred|received|won)\b", active_entity_evidence))
+        if ev_has_he and not ev_has_she and re.search(r"(?i)\b(?:she|her|hers)\b", s):
+            return None
+        if ev_has_she and not ev_has_he and re.search(r"(?i)\b(?:he|him|his)\b", s):
+            return None
     # Reject conversational pushbacks, negations, affirmations, and verification checks ("hmm no its not", "that's wrong", "are you sure?")
     if re.match(
         r"(?i)^\s*(?:(?:hmm+|hm+|uh+|um+|oh|ah|wait|well|bro|man|dude)[,!.\s]+)*"
