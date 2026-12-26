@@ -586,6 +586,7 @@ def eval_aa_proxy_tasks_mlx(
     engine.sampler.min_p = 0.0
     engine.sampler.repetition_penalty = 1.02
 
+    pi_sess = getattr(session, "pi", session)
     passed = 0
     by_dom: dict[str, list[int]] = {}
     t0 = time.perf_counter()
@@ -602,10 +603,10 @@ def eval_aa_proxy_tasks_mlx(
         has_tape = bool(task.get("has_tape_flag", True))
 
         try:
-            session.reset()
-            session.tape = has_tape
-            session.started = True
-            session.open_turn = False
+            pi_sess.reset()
+            pi_sess.tape = has_tape
+            pi_sess.started = True
+            pi_sess.open_turn = False
             if engine.router is not None and engine.k > 1:
                 names, z = engine.router.scores(prompt_ids)
                 top_exp_idx = np.argsort(z[1:])[::-1][: engine.k - 1] + 1
@@ -625,7 +626,7 @@ def eval_aa_proxy_tasks_mlx(
             for _turn_i in range(max_tool_turns + 1):
                 pieces: list[str] = []
                 turn_calls: list[dict[str, Any]] = []
-                for ev_kind, payload in session.answer(max_new=max_new_tokens):
+                for ev_kind, payload in pi_sess.answer(max_new=max_new_tokens):
                     if ev_kind == "text":
                         pieces.append(str(payload))
                     elif ev_kind == "call":
@@ -649,7 +650,7 @@ def eval_aa_proxy_tasks_mlx(
                 tc0 = turn_calls[0]
                 res_tc = _execute_pi_tool_call(str(tc0.get("raw", "")), ws, task, fmt_mod=fmt_mod)
                 tool_calls_rec.append(res_tc)
-                session.read([Turn("tool", str(res_tc.get("output", "")))])
+                pi_sess.read([Turn("tool", str(res_tc.get("output", "")))])
 
             full_ids = [int(x) for x in getattr(engine, "tokens", prompt_ids)]
             gen_ids = full_ids[len(prompt_ids) :] if len(full_ids) >= len(prompt_ids) else []
