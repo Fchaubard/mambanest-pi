@@ -37,6 +37,8 @@ if (ROOT / "soma_bptt").is_dir() and (ROOT / "pi_harness").is_dir():
     BUNDLE_ROOT = ROOT
 elif (ROOT.parent / "soma_bptt").is_dir() and (ROOT.parent / "pi_harness").is_dir():
     BUNDLE_ROOT = ROOT.parent
+elif (Path("/Volumes/MambaNestLib/MambaNest-Mac-Prof-v10") / "soma_bptt").is_dir():
+    BUNDLE_ROOT = Path("/Volumes/MambaNestLib/MambaNest-Mac-Prof-v10")
 elif (Path("/Volumes/MambaNestLib/MambaNest-Mac-Prof") / "soma_bptt").is_dir():
     BUNDLE_ROOT = Path("/Volumes/MambaNestLib/MambaNest-Mac-Prof")
 else:
@@ -109,6 +111,9 @@ def build_engine(seed_size: str = "800m", k: int = 4, temperature: float = 0.0):
     from soma_bptt.data.tokenizer import get_tokenizer
 
     weights_dir = BUNDLE_ROOT / "weights"
+    lib_name = "pi-wholenest-v10" if (weights_dir / "pi-wholenest-v10").is_dir() else "pi-memgpt-4096"
+    tshirt_dir = weights_dir / ("tshirt_seeds_grpo_v10" if (weights_dir / "tshirt_seeds_grpo_v10").is_dir() else "tshirt_seeds_grpo_v7")
+    os.environ.setdefault("MAMBANEST_TSHIRT_SOURCE", str(tshirt_dir))
     tok = get_tokenizer()
     fmt = ChatFormat(tok)
 
@@ -117,7 +122,7 @@ def build_engine(seed_size: str = "800m", k: int = 4, temperature: float = 0.0):
     os.environ.setdefault("MAMBANEST_PI_TOOLS", "read,bash,edit,write,web")
     try:
         args = argparse.Namespace(
-            lib="pi-memgpt-4096",
+            lib=lib_name,
             manifest=None,
             source=str(weights_dir),
             dtype="float16",
@@ -629,6 +634,8 @@ def run_e2e_server_gauntlet(quick: bool = False) -> dict[str, Any]:
     print("\n=== [SUITE C] Live HTTP Server 16-Check Multi-Turn Harness Regression Gauntlet ===")
     port = _free_port()
     weights_dir = BUNDLE_ROOT / "weights"
+    lib_name = "pi-wholenest-v10" if (weights_dir / "pi-wholenest-v10").is_dir() else "pi-memgpt-4096"
+    tshirt_dir = weights_dir / ("tshirt_seeds_grpo_v10" if (weights_dir / "tshirt_seeds_grpo_v10").is_dir() else "tshirt_seeds_grpo_v7")
     log_file = Path(tempfile.gettempdir()) / f"m5_e2e_server_{port}.log"
     cmd = [
         sys.executable,
@@ -640,7 +647,7 @@ def run_e2e_server_gauntlet(quick: bool = False) -> dict[str, Any]:
         "--port",
         str(port),
         "--lib",
-        "pi-memgpt-4096",
+        lib_name,
         "--source",
         str(weights_dir),
         "--seed-size",
@@ -662,7 +669,10 @@ def run_e2e_server_gauntlet(quick: bool = False) -> dict[str, Any]:
         os.environ,
         MAMBANEST_OFFLINE="1",
         MAMBANEST_HOME=str(weights_dir),
+        MAMBANEST_CACHE=str(weights_dir),
+        MAMBANEST_SOURCE=str(weights_dir),
         MAMBANEST_PI_SOURCE=str(weights_dir),
+        MAMBANEST_TSHIRT_SOURCE=str(tshirt_dir),
         MAMBANEST_PI_TOOLS="read,bash,edit,write,web",
         MAMBANEST_PI_TEMP="0.06",
         MAMBANEST_PI_MIN_P="0.08",
